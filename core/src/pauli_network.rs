@@ -41,6 +41,8 @@ use crate::ir::Instruction;
 use crate::rng::Rng;
 use crate::routing::CouplingGraph;
 use std::f64::consts::FRAC_PI_2;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU16, Ordering};
 
 /// Circuits up to this many qubits (bits of the Pauli bitsets).
 pub const MAX_QUBITS: usize = 128;
@@ -548,6 +550,76 @@ fn tree_cost(g: &CouplingGraph, support: u128) -> u32 {
     1 + total
 }
 
+/// Chips of up to this many qubits get a [`TreeCosts`] table: 2^20 entries
+/// of 2 bytes, 2 MB at most.
+const DENSE_TREE_QUBITS: usize = 20;
+/// A [`TreeCosts`] table comes in chunks of 2^10 entries (2 KB), each made
+/// when first needed.
+const TREE_CHUNK_BITS: usize = 10;
+
+/// [`tree_cost`] of every support of a chip, remembered in a table indexed
+/// by the support itself and shared by every trial of a compilation
+/// ([`synthesize_on`]). The trials run on the same physical qubits, so they
+/// meet the same supports; each kept its own hash map of them before, and
+/// on the 16-qubit benchmark Hamiltonian (108 trials) that map was most of
+/// the synthesis: 9 million spanning trees worked out again and four
+/// lookups for every Pauli and pair scored. An entry is 0 until a trial
+/// first needs it; trials on other threads may work out the same entry at
+/// once, but they all store the same number, so which store lands does not
+/// matter. Larger chips get no table (`new` is `None`), and each trial
+/// keeps its own map as before.
+///
+/// The table is made in chunks, as trials meet them: made whole (1 MB on
+/// the 19-qubit chip) for every compilation, its writing cost small
+/// circuits more than they saved (the Heisenberg chain on the chip 6.6 →
+/// 9.3 ms).
+pub struct TreeCosts {
+    chunks: Vec<OnceLock<Box<[AtomicU16]>>>,
+}
+
+impl TreeCosts {
+    /// A table for `g`, if it has at most [`DENSE_TREE_QUBITS`] qubits.
+    pub fn new(g: &CouplingGraph) -> Option<TreeCosts> {
+        let n = g.qubits();
+        (n <= DENSE_TREE_QUBITS).then(|| TreeCosts {
+            chunks: (0..1usize << n.saturating_sub(TREE_CHUNK_BITS))
+                .map(|_| OnceLock::new())
+                .collect(),
+        })
+    }
+
+    /// [`tree_cost`] of `support`, worked out the first time it is asked.
+    /// A cost is at most 1 + 19 × 19 here, so it fits, and never 0.
+    fn get(&self, g: &CouplingGraph, support: u128) -> u32 {
+        let (chunk, index) = (
+            support as usize >> TREE_CHUNK_BITS,
+            support as usize & ((1 << TREE_CHUNK_BITS) - 1),
+        );
+        let chunk = self.chunks[chunk].get_or_init(|| {
+            (0..1 << TREE_CHUNK_BITS)
+                .map(|_| AtomicU16::new(0))
+                .collect()
+        });
+        let entry = &chunk[index];
+        match entry.load(Ordering::Relaxed) {
+            0 => {
+                let cost = tree_cost(g, support);
+                debug_assert!(cost <= u32::from(u16::MAX));
+                entry.store(cost as u16, Ordering::Relaxed);
+                cost
+            }
+            cost => u32::from(cost),
+        }
+    }
+}
+
+/// Where a trial finds the [`tree_cost`] of a support: the compilation's
+/// shared [`TreeCosts`] table, or its own map of those met so far.
+enum Trees<'t> {
+    Shared(&'t TreeCosts),
+    Own(crate::hashing::FastMap<u128, u32>),
+}
+
 /// A placement of `instructions`' logical qubits on `graph` for a network
 /// synthesized on the chip ([`synthesize_on`]): `layout[q]` is the physical
 /// qubit of logical qubit `q`, for `logical` qubits. It minimizes the sum,
@@ -865,7 +937,7 @@ pub fn synthesize_seeded(
     seed: u64,
     local_penalty: f64,
 ) -> Option<(Vec<Instruction>, Vec<usize>)> {
-    synthesize_with(instructions, permute, seed, local_penalty, None)
+    synthesize_with(instructions, permute, seed, local_penalty, None, None, true)
         .map(|mut out| out.swap_remove(0))
 }
 
@@ -887,13 +959,25 @@ pub fn synthesize_seeded(
 /// pairs, but routed on the heavy-hex chip 1321 (and the direct compilation
 /// is kept there). Synthesized on the chip's pairs it needed 1078 with the
 /// Clifford routed after (0.4.15), and 1063 with the choice of either.
+///
+/// `trees`, if given, is a table of tree costs shared with the other trials
+/// on the same chip ([`TreeCosts`]); the result is the same either way.
 pub fn synthesize_on(
     instructions: &[Instruction],
     graph: &CouplingGraph,
     seed: u64,
     local_penalty: f64,
+    trees: Option<&TreeCosts>,
 ) -> Option<Vec<(Vec<Instruction>, Vec<usize>)>> {
-    synthesize_with(instructions, true, seed, local_penalty, Some(graph))
+    synthesize_with(
+        instructions,
+        true,
+        seed,
+        local_penalty,
+        Some(graph),
+        trees,
+        true,
+    )
 }
 
 /// [`synthesize_seeded`], on `graph`'s pairs if given ([`synthesize_on`]).
@@ -903,6 +987,8 @@ fn synthesize_with(
     seed: u64,
     local_penalty: f64,
     graph: Option<&CouplingGraph>,
+    shared: Option<&TreeCosts>,
+    bounded: bool,
 ) -> Option<Vec<(Vec<Instruction>, Vec<usize>)>> {
     let used = instructions
         .iter()
@@ -921,15 +1007,19 @@ fn synthesize_with(
         noise: NOISE * seed as f64,
         local_penalty,
         tables: candidate_tables(),
+        occupancies: occupancies_after(&candidate_tables()),
         scored_buffer: Vec::new(),
         graph,
-        trees: Default::default(),
+        trees: match shared {
+            Some(table) => Trees::Shared(table),
+            None => Trees::Own(Default::default()),
+        },
     };
     state.rotations();
     let mut out = Vec::new();
     if let Some(g) = graph.filter(|g| permute && n == g.qubits()) {
         let (rows, network) = (state.rows.clone(), state.out.clone());
-        let wires = state.clifford_on(g);
+        let wires = state.clifford_on(g, bounded);
         out.push((std::mem::replace(&mut state.out, network), wires));
         state.rows = rows;
     }
@@ -938,7 +1028,7 @@ fn synthesize_with(
     Some(out)
 }
 
-struct State<'g> {
+struct State<'g, 't> {
     /// The rotations still to emit, in the current frame.
     pending: Vec<Rotation>,
     /// The Clifford still to emit, inverted: `rows[2q] = E X_q E†`, …
@@ -954,12 +1044,14 @@ struct State<'g> {
     /// What each candidate gate, σ controlling τ, does to letters
     /// ([`candidate_tables`]), by `[σ − 1][τ − 1]`.
     tables: [[Candidate; 3]; 3],
+    /// What [`State::changes_on`] reads of `tables` ([`occupancies_after`]).
+    occupancies: [[u8; 9]; 16],
     /// Reused by [`State::best_gate`] for [`State::scored`]'s Paulis.
     scored_buffer: Vec<Scored>,
     /// The device, if every CX must be on one of its coupled pairs.
     graph: Option<&'g CouplingGraph>,
     /// [`tree_cost`] of each support met so far.
-    trees: crate::hashing::FastMap<u128, u32>,
+    trees: Trees<'t>,
 }
 
 /// A Pauli [`State::best_gate`] scores candidates on: how much it counts,
@@ -981,6 +1073,12 @@ struct Candidate {
     /// The letters on the two qubits after it, as `letter(a) | letter(b) << 2`.
     pairs_after: [u8; 16],
     locals: usize,
+}
+
+/// Which of a gate's two qubits a pair of letters (`letter(a) | letter(b) <<
+/// 2`) occupies, as two bits: 1 for `a`, 2 for `b`.
+fn occupancy(pair: usize) -> usize {
+    usize::from(pair & 3 != 0) | (usize::from(pair >> 2 != 0) << 1)
 }
 
 /// The [`Candidate`] of every σ controlling τ, by `[σ − 1][τ − 1]`. A gate
@@ -1015,7 +1113,21 @@ fn candidate_tables() -> [[Candidate; 3]; 3] {
     tables
 }
 
-impl State<'_> {
+/// Which of its two qubits each candidate of `tables` leaves a letter on
+/// ([`occupancy`]), by the pair of letters before and then by candidate, in
+/// the order of `tables.iter().flatten()`: the nine entries
+/// [`State::changes_on`] reads for each Pauli, side by side.
+fn occupancies_after(tables: &[[Candidate; 3]; 3]) -> [[u8; 9]; 16] {
+    let mut out = [[0; 9]; 16];
+    for (pair, row) in out.iter_mut().enumerate() {
+        for (entry, table) in row.iter_mut().zip(tables.iter().flatten()) {
+            *entry = occupancy(usize::from(table.pairs_after[pair])) as u8;
+        }
+    }
+    out
+}
+
+impl State<'_, '_> {
     /// Emit `g` first: every rotation still to come, and the rest, move
     /// through it.
     fn emit(&mut self, g: Gate) {
@@ -1144,46 +1256,33 @@ impl State<'_> {
     /// [`State::changes`] on a device, where a Pauli costs its [`tree_cost`]
     /// instead of its weight. A candidate changes only the letters on `a`
     /// and `b`, so of each Pauli's support only whether `a` and `b` are in
-    /// it can change: its four costs are worked out once (and kept in
-    /// `trees` by support, as the same supports come back step after step:
-    /// on the 16-qubit Hamiltonian this made the synthesis about 6× faster)
-    /// and each candidate's table says which applies after it.
+    /// it can change: its four costs are worked out once (by `tree_cost`,
+    /// which looks them up by support in [`TreeCosts`] or the trial's own
+    /// map, as the same supports come back step after step: on the 16-qubit
+    /// Hamiltonian the map made the synthesis about 6× faster, the shared
+    /// table, with the bounded tail, 1.9× faster again: 65.4 → 34.0 G
+    /// instructions) and each candidate's table says which applies
+    /// after it.
     fn changes_on(
-        g: &CouplingGraph,
-        tables: &[[Candidate; 3]; 3],
+        occupancies: &[[u8; 9]; 16],
         scored: &[Scored],
         a: usize,
         b: usize,
-        trees: &mut crate::hashing::FastMap<u128, u32>,
+        mut tree_cost: impl FnMut(u128) -> u32,
     ) -> [f64; 9] {
         let mask = (1u128 << a) | (1u128 << b);
         let letter = |p: &Scored, q: usize| (((p.x >> q) & 1) | (((p.z >> q) & 1) << 1)) as usize;
-        // Which of a and b a pair of letters occupies, as two bits.
-        let occupancy =
-            |pair: usize| usize::from(pair & 3 != 0) | (usize::from(pair >> 2 != 0) << 1);
+        // The qubits of each occupancy of a and b.
+        let occupied = [0, 1u128 << a, 1u128 << b, mask];
         let mut sums = [-0.0; 9];
         for p in scored.iter().filter(|p| (p.x | p.z) & mask != 0) {
             let pair = letter(p, a) | (letter(p, b) << 2);
             let rest = (p.x | p.z) & !mask;
             // The cost for each occupancy of a and b.
-            let mut by_occupancy = [0.0; 4];
-            for (k, c) in by_occupancy.iter_mut().enumerate() {
-                let mut support = rest;
-                if k & 1 != 0 {
-                    support |= 1 << a;
-                }
-                if k & 2 != 0 {
-                    support |= 1 << b;
-                }
-                *c = f64::from(
-                    *trees
-                        .entry(support)
-                        .or_insert_with(|| tree_cost(g, support)),
-                );
-            }
+            let by_occupancy = occupied.map(|o| f64::from(tree_cost(rest | o)));
             let before = by_occupancy[occupancy(pair)];
-            for (sum, table) in sums.iter_mut().zip(tables.iter().flatten()) {
-                let after = by_occupancy[occupancy(usize::from(table.pairs_after[pair]))];
+            for (sum, &o) in sums.iter_mut().zip(&occupancies[pair]) {
+                let after = by_occupancy[usize::from(o)];
                 *sum += p.count * (after - before);
             }
         }
@@ -1254,7 +1353,16 @@ impl State<'_> {
         self.scored(layers, &mut scored);
         for &(a, b) in &pairs {
             let changes = match self.graph {
-                Some(g) => State::changes_on(g, &self.tables, &scored, a, b, &mut self.trees),
+                // The table or the map chosen here, once, rather than for
+                // every support.
+                Some(g) => match &mut self.trees {
+                    Trees::Shared(table) => {
+                        State::changes_on(&self.occupancies, &scored, a, b, |s| table.get(g, s))
+                    }
+                    Trees::Own(map) => State::changes_on(&self.occupancies, &scored, a, b, |s| {
+                        *map.entry(s).or_insert_with(|| tree_cost(g, s))
+                    }),
+                },
                 None => State::changes(&self.tables, &scored, a, b),
             };
             for sigma in 1..=3 {
@@ -1384,7 +1492,12 @@ impl State<'_> {
     /// The Clifford is what the network leaves of the rotations' frame, on
     /// any qubits; synthesized as off a device and routed, it took about a
     /// tenth of the network's CXs on the chip's Hamiltonians.
-    fn clifford_on(&mut self, g: &CouplingGraph) -> Vec<usize> {
+    ///
+    /// Rows are priced in the order of a lower bound on their CXs, and no
+    /// more once it shows the rest cannot win; `bounded` false prices them
+    /// all, in the order of t then the row, as before (the tests check that
+    /// the choice is the same).
+    fn clifford_on(&mut self, g: &CouplingGraph, bounded: bool) -> Vec<usize> {
         let n = self.n;
         let mut rows: Vec<usize> = (0..n).collect();
         let mut free: u128 = if n == MAX_QUBITS {
@@ -1394,28 +1507,51 @@ impl State<'_> {
         };
         let mut wires = vec![0; n];
         while !rows.is_empty() {
-            // (CXs, gates, which row, t, the gates).
-            let mut best: Option<(usize, usize, usize, usize, Vec<Gate>)> = None;
+            // Gathering an image onto t takes a CX on every qubit of its
+            // tree but t (see `gather`), so at least one on each of its other
+            // qubits: no pricing of a row for t needs fewer CXs than the
+            // fewer qubits besides t that one of its images acts on. The
+            // rows are priced in the order of that bound, and once it is
+            // more than the CXs of the best so far, the rest cannot win.
+            // The best is the first of the fewest CXs, then gates, in the
+            // order of t then the row, as in a loop over them, so the
+            // choice is the same as pricing them all: on the 16-qubit
+            // benchmark Hamiltonian 60 394 pricings are left of 146 458.
+            let mut order: Vec<(usize, usize, usize)> = Vec::new();
             for t in (0..n).filter(|&t| free >> t & 1 == 1) {
                 let rest = free & !(1 << t);
                 if rest != 0 && !connected(g, rest) {
                     continue;
                 }
+                let beyond = |p: Pauli| (p.support() & !(1 << t)).count_ones() as usize;
                 for (k, &q) in rows.iter().enumerate() {
-                    let pair = [self.rows[2 * q], self.rows[2 * q + 1]];
-                    let Some(gates) = State::pair_on(g, pair, t, free) else {
-                        continue;
-                    };
-                    let cxs = gates.iter().filter(|g| matches!(g, Gate::Cx(..))).count();
-                    if best
-                        .as_ref()
-                        .is_none_or(|b| (cxs, gates.len()) < (b.0, b.1))
-                    {
-                        best = Some((cxs, gates.len(), k, t, gates));
-                    }
+                    let bound = beyond(self.rows[2 * q]).min(beyond(self.rows[2 * q + 1]));
+                    order.push((bound, t, k));
                 }
             }
-            let (_, _, k, t, gates) = best.expect("a free qubit that keeps the rest connected");
+            if bounded {
+                order.sort_unstable();
+            }
+            // (CXs, gates, t, which row, the gates).
+            let mut best: Option<(usize, usize, usize, usize, Vec<Gate>)> = None;
+            for (bound, t, k) in order {
+                if bounded && best.as_ref().is_some_and(|b| bound > b.0) {
+                    break;
+                }
+                let q = rows[k];
+                let pair = [self.rows[2 * q], self.rows[2 * q + 1]];
+                let Some(gates) = State::pair_on(g, pair, t, free) else {
+                    continue;
+                };
+                let cxs = gates.iter().filter(|g| matches!(g, Gate::Cx(..))).count();
+                if best
+                    .as_ref()
+                    .is_none_or(|b| (cxs, gates.len(), t, k) < (b.0, b.1, b.2, b.3))
+                {
+                    best = Some((cxs, gates.len(), t, k, gates));
+                }
+            }
+            let (_, _, t, k, gates) = best.expect("a free qubit that keeps the rest connected");
             for gate in gates {
                 self.emit(gate);
             }
@@ -1847,7 +1983,8 @@ mod tests {
                 };
                 let seed = (k % 3) as u64;
                 let penalty = [LOCAL_PENALTY, FRUGAL_LOCAL_PENALTY][k % 2];
-                let networks = synthesize_on(&circuit, graph, seed, penalty).expect("a network");
+                let networks =
+                    synthesize_on(&circuit, graph, seed, penalty, None).expect("a network");
                 assert_eq!(networks.len(), 2);
                 for (kind, (out, wires)) in networks.into_iter().enumerate() {
                     // With the Clifford synthesized on the chip, every CX is on
@@ -1960,7 +2097,8 @@ mod tests {
                     .into_iter()
                     .filter(|i| !["rz", "t"].contains(&i.name.as_str()))
                     .collect();
-                let networks = synthesize_on(&circuit, graph, 0, LOCAL_PENALTY).expect("a network");
+                let networks =
+                    synthesize_on(&circuit, graph, 0, LOCAL_PENALTY, None).expect("a network");
                 let cxs = |out: &[Instruction]| out.iter().filter(|i| i.name == "cx").count();
                 // The other, routed from the identity layout: its CXs plus
                 // the CXs of its SWAPs.
@@ -1993,6 +2131,94 @@ mod tests {
         // Not vacuous, and the point of it: on these chips the Clifford
         // synthesized on them mostly needs fewer CXs than the other routed.
         assert!(fewer > 30, "{fewer} of 60");
+    }
+
+    /// The 19-qubit heavy-hex chip of the benchmarks (Qiskit's
+    /// `CouplingMap.from_heavy_hex(3)`).
+    fn heavy_hex_19() -> CouplingGraph {
+        let edges = [
+            (0, 9),
+            (0, 13),
+            (1, 13),
+            (1, 14),
+            (2, 14),
+            (3, 9),
+            (3, 15),
+            (4, 15),
+            (4, 16),
+            (5, 12),
+            (5, 16),
+            (6, 17),
+            (7, 17),
+            (7, 18),
+            (8, 12),
+            (8, 18),
+            (10, 14),
+            (10, 16),
+            (11, 15),
+            (11, 17),
+        ];
+        CouplingGraph::new(19, &edges).expect("the heavy-hex chip")
+    }
+
+    #[test]
+    fn shared_tree_costs_are_tree_costs_and_change_no_network() {
+        let chip = heavy_hex_19();
+        let table = TreeCosts::new(&chip).expect("a table for 19 qubits");
+        let mut rng = Rng::new(41);
+        for _ in 0..2000 {
+            let support = (rng.next_u64() as u128) & ((1 << 19) - 1);
+            // Twice: worked out, then read back.
+            assert_eq!(table.get(&chip, support), tree_cost(&chip, support));
+            assert_eq!(table.get(&chip, support), tree_cost(&chip, support));
+        }
+        assert!(TreeCosts::new(&CouplingGraph::line(21)).is_none());
+        // The same networks with the shared table (one for all trials, as in
+        // `networks_on_chip`) as with each trial's own map.
+        for graph in small_chips().iter().chain([&chip]) {
+            let table = TreeCosts::new(graph).expect("a small chip");
+            let n = graph.qubits().min(12);
+            for k in 0..6 {
+                let circuit = crate::testing::pauli_exponentials(&mut rng, n, 3 * n);
+                let (seed, penalty) =
+                    ((k % 3) as u64, [LOCAL_PENALTY, FRUGAL_LOCAL_PENALTY][k % 2]);
+                assert_eq!(
+                    synthesize_on(&circuit, graph, seed, penalty, Some(&table)),
+                    synthesize_on(&circuit, graph, seed, penalty, None)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_bounded_tail_chooses_as_pricing_every_row() {
+        // On the heavy-hex chip, where most pricings are skipped, and on the
+        // small ones: Pauli exponentials, and Clifford circuits alone. Rows
+        // often tie on CXs and gates, and then their order decides: without
+        // it in the comparison, this fails, and the 16-qubit benchmark
+        // Hamiltonian gets 1034 CNOTs instead of 1035 (another network).
+        let chip = heavy_hex_19();
+        let mut rng = Rng::new(43);
+        for graph in small_chips().iter().chain([&chip]) {
+            let n = graph.qubits();
+            for k in 0..24 {
+                let circuit = match k % 3 {
+                    0 => crate::testing::pauli_exponentials(&mut rng, n.min(12), 2 * n),
+                    1 => crate::testing::pauli_exponentials(&mut rng, n.min(12), 6),
+                    _ => random_circuit(&mut rng, n, (2 + k % 5) * n)
+                        .into_iter()
+                        .filter(|i| !["rz", "t"].contains(&i.name.as_str()))
+                        .collect(),
+                };
+                let (seed, penalty) =
+                    ((k % 4) as u64, [LOCAL_PENALTY, FRUGAL_LOCAL_PENALTY][k % 2]);
+                let synthesized = |bounded| {
+                    synthesize_with(&circuit, true, seed, penalty, Some(graph), None, bounded)
+                        .expect("a network")
+                };
+                assert_eq!(synthesized(true), synthesized(false));
+            }
+        }
     }
 
     #[test]

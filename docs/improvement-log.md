@@ -8,6 +8,87 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-11-29 — The chip network in half the time, with the same outputs (0.4.18)
+
+**What.** `core/src/pauli_network.rs`:
+- `TreeCosts`: one table of spanning-tree costs (`tree_cost`) for every
+  trial of a compilation on a chip of up to 20 qubits, indexed by the
+  support itself, in 2 KB chunks made when a trial first needs them
+  (`OnceLock`); an entry is 0 until worked out, and trials on other
+  threads that work out the same entry store the same number. Each trial
+  kept its own hash map before; larger chips still do. `networks_on_chip`
+  (`core/src/device.rs`) makes the table and passes it to every
+  `synthesize_on`.
+- The scoring loop on a chip (`changes_on`) reads the nine candidates'
+  occupancies of the gate's two qubits side by side
+  (`occupancies_after`), and the table or the map is picked once per pair
+  rather than per support.
+- The chip's Clifford tail (`clifford_on`) prices its rows in the order
+  of a lower bound on their CXs: gathering an image onto `t` takes a CX
+  on every other qubit of its tree, so at least the number of qubits
+  besides `t` that the cheaper image acts on. Once the bound exceeds the
+  best so far, no row left can win. The best is the first with the fewest
+  CXs and then gates in the old order (t, then the row), so the choice is
+  the same as pricing every row.
+
+Tests: the shared table equals `tree_cost` on 2000 random supports of the
+19-qubit heavy-hex chip (worked out, then read back), and there is none
+above 20 qubits; `synthesize_on` gives the same networks with the shared
+table as without it on the small chips and the heavy-hex chip; the
+bounded tail chooses exactly as pricing every row in the old loop order
+(Pauli exponentials and Clifford circuits, 4 chips, 96 cases).
+Mutations caught: a bound 2 too high; the tie-break dropped (it changes
+the benchmark Hamiltonian-16 to 1034 CNOTs, another network); a wrong
+stored cost.
+
+**Why.** Next item 1 since 2026-11-27: 0.4.17 made the chip Hamiltonians
+1.5–1.8× slower (Hamiltonian-16 with CX 2.3 s against Qiskit's 0.1 s), the
+weakness the benchmarks state. A callgrind profile of that compilation
+(82.9 G instructions) put 79% in the on-chip synthesis and most of that in
+the spanning-tree costs: 9 million trees worked out again, and four hash
+lookups for every Pauli and pair scored. Speed-ups with identical outputs
+can be checked byte for byte, unlike fewer trials (which cost CNOTs in
+0.4.17's measurements). Research this run (Pauli Forest, PHOENIX,
+annealing-based mapping) found nothing that beats this measured weakness
+today.
+
+**Measured** (4-vCPU Xeon VM).
+- Outputs: the 112 benchmark compilations (all-to-all at 8 / 16 / 32 and
+  on the chip at 8 / 16, CX and CZ) and the 44 held-out ones, compared by
+  hash of QASM and permutation between the 0.4.17 wheel and this one: 0
+  differ. `device.py` rerun in full: no count in `device.csv` changed;
+  `check.py` passes.
+- Instructions (callgrind, Hamiltonian-16 with CX): 82.9 → 51.5 G; the
+  on-chip synthesis 65.4 → 34.0 G, the tail 9.8 → 3.4 G (146 458 row
+  pricings → 60 394).
+- Time, paired workers (old wheel against new wheel, alternating, medians
+  of 9; held-out medians of 3): chip Hamiltonian-8 / -16 with CX 286 →
+  184 ms and 2.50 → 1.16 s, with CZ 622 → 577 ms and 4.42 → 2.93 s;
+  `heldout.py` set 14.9 → 8.6 s with CX (0.58× in geometric mean), 35.1 →
+  28.4 s with CZ (0.82×); all chip rows 0.89× with CX and 0.98× with CZ in
+  geometric mean. The chip Heisenberg chain read 1.04–1.06× (6.0 → 6.4 ms
+  at 8 qubits); all-to-all, which this does not touch, 0.995× and 0.979×,
+  single rows moving by up to a tenth either way (noise at a few ms).
+- `device.py` medians in its run: QCC 24 ms with CX (Qiskit 30), 65 ms
+  with CZ (Qiskit 22).
+- Core 127 tests (fmt and clippy clean on Rust 1.100.1; the new tests
+  also in a debug build), Python 219 passed, wasm builds.
+
+**Variants dropped** (details in experiments.md). The whole table made for
+every compilation: 43.0 G instructions and 0.99 s on Hamiltonian-16, but
+the chip Heisenberg chain 1.4× slower (6.6 → 9.3 ms) from writing 1 MB
+each time. Skipping rows by the bound in the old order: 65 679 skipped,
+against 86 064 in bound order with the early stop.
+
+**Learned.** A test that a fast path chooses as the slow one did must run
+the slow one in its original order: with both in the new order, dropping
+the tie-break passed every test while changing a benchmark output. A
+per-compilation fixed cost shows on the small rows, not on the target.
+
+**Next.** See experiments.md: what is left of the chip network time (the
+scoring loop; a table kept across compilations of the same chip); a better
+placement search; the tail's row order; CZ rounds.
+
 ## 2026-11-27 — Placements chosen for the chip network's rotations (0.4.17)
 
 **What.** `core/src/pauli_network.rs` gains `placement`: a layout of a

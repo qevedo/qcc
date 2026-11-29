@@ -299,19 +299,21 @@ heavy-hex chip with QCC alone (`compile_circuit` with the chip's couplings:
 it optimizes, lays out, routes and optimizes again; see
 `docs/ARCHITECTURE.md`), with Qiskit at level 3, and with Qiskit using QCC as
 its optimization stage, and checks every output's state
-(`results/device.csv`; last run for 0.4.17, on a 4-vCPU Xeon VM). Geometric means over
+(`results/device.csv`; last run for 0.4.18, on a 4-vCPU Xeon VM). Geometric means over
 Qiskit's level 3:
 
 | gates | compiler | two-qubit gates | all gates | median time |
 |---|---|---|---|---|
-| {rz, sx, x, cx} | QCC | 0.877× | 0.788× | 22 ms |
-|  | Qiskit + QCC | 0.969× | 0.839× | 28 ms |
-| {rz, sx, x, cz} | QCC | 0.857× | 0.803× | 76 ms |
-|  | Qiskit + QCC | 0.929× | 0.830× | 85 ms |
+| {rz, sx, x, cx} | QCC | 0.877× | 0.788× | 24 ms |
+|  | Qiskit + QCC | 0.969× | 0.839× | 30 ms |
+| {rz, sx, x, cz} | QCC | 0.857× | 0.803× | 65 ms |
+|  | Qiskit + QCC | 0.929× | 0.830× | 81 ms |
 
-Qiskit's own median in the same run: 32 ms with CX, 22 ms with CZ (31 and
-40 ms in the 0.4.16 run: medians of single compilations move this much
-between runs on this VM).
+Qiskit's own median in the same run: 30 ms with CX, 22 ms with CZ (32 and
+22 ms in the 0.4.17 run, 31 and 40 ms in the 0.4.16 run: medians of single
+compilations move this much between runs on this VM). The 16-qubit
+Hamiltonian, the slowest row, took 1.04 s with CX and 2.81 s with CZ in
+this run (Qiskit 0.08 and 0.12 s).
 
 Two-qubit gates / all gates with CX:
 
@@ -508,6 +510,32 @@ Two-qubit gates / all gates with CX:
   five), the Hamiltonian 189 → 279 ms at 8 qubits and 1.31 → 2.30 s at 16
   with CX, 504 → 577 ms and 2.89 → 4.31 s with CZ (Qiskit 0.1 s); other
   rows within noise (0.88–1.08×).
+- 0.4.18 gives the same outputs in about half the time on those
+  Hamiltonians. Profiled (callgrind, the 16-qubit Hamiltonian with CX:
+  82.9 G instructions), 79% was the on-chip synthesis, and most of that
+  its spanning-tree costs: each of the 108 trials kept its own hash map
+  of them, worked out 9 million trees again and made four lookups for
+  every Pauli and pair it scored. Now one table, indexed by the support
+  itself and filled as trials need it, serves every trial of a
+  compilation (`TreeCosts` in `core/src/pauli_network.rs`, for chips of
+  up to 20 qubits; larger ones keep the maps); and the chip's Clifford
+  tail prices its rows in the order of a lower bound on their CXs (the
+  qubits besides the target that the cheaper image touches) and stops
+  once no row left can win, with ties broken in the old order, so it
+  prices 60 394 rows instead of 146 458 there. 51.5 G instructions in
+  all (43.0 G with the table made whole, see below). Every output of the 112 compilations below and of `heldout.py`
+  (CX and CZ) is byte for byte the same. Paired against 0.4.17 (wheels,
+  medians of 9; held-out medians of 3): the Hamiltonian 286 → 184 ms at
+  8 qubits and 2.50 → 1.16 s at 16 with CX, 622 → 577 ms and 4.42 →
+  2.93 s with CZ; the held-out set 14.9
+  → 8.6 s with CX (0.58× in geometric mean) and 35.1 → 28.4 s with CZ
+  (0.82×); chip rows 0.89× with CX and 0.98× with CZ in geometric mean.
+  Single rows of a few milliseconds move by up to a tenth either way
+  between runs, also on paths this does not touch (all-to-all 0.995× and
+  0.979×); the chip Heisenberg chain read 1.04–1.06× (0.4 ms). A first
+  version made the whole table (1 MB) for every compilation, which cost
+  that chain 1.4× (6.6 → 9.3 ms); the table is now made in 2 KB chunks.
+  With CZ most of the time is still the rounds after routing.
 - For CZ the pipeline is not a fixed point, as it nearly is for CX: it
   reads the circuit through CX (each CZ as H·CX·H) so that phase folding
   sees parities, then translates it back, and each translation leaves the

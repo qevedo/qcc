@@ -338,7 +338,8 @@ qubits (`core/src/device.rs`):
    with fewest CXs and SWAPs after a light cleanup goes through step 4
    beside the others (`networks_on_chip` in `core/src/device.rs`). The
    16-qubit Hamiltonian on the heavy-hex chip: 1321 → 1078 CNOTs (0.4.15),
-   1063 (0.4.16), 1035 (0.4.17).
+   1063 (0.4.16), 1035 (0.4.17). The trials share one table of the
+   spanning-tree costs they score (`TreeCosts`), filled as they need it.
 
 The result is a circuit on a register `q` of the device's qubits;
 `Circuit.initial_layout` and `Circuit.output_permutation` say on which

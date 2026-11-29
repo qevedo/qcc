@@ -16,7 +16,7 @@ use crate::passes::{
     Last, commutative_cancellation, lowered_for_network, merge_single_qubit_runs, network_trials,
     on_the_same_pairs, with_and_without_network,
 };
-use crate::pauli_network::{merge_rotations, placement, synthesize_on};
+use crate::pauli_network::{TreeCosts, merge_rotations, placement, synthesize_on};
 use crate::phase_folding::phase_folding;
 use crate::routing::{CouplingGraph, SabreOptions, layout_and_route_and_first, route};
 use crate::two_qubit::kak;
@@ -263,10 +263,13 @@ fn networks_on_chip(
             network_trials().map(move |trial| (placed, layout, trial))
         })
         .collect();
+    // One table of spanning-tree costs for every trial: they all score
+    // supports of the same chip's qubits.
+    let trees = TreeCosts::new(graph);
     let candidates = crate::parallel::map_ordered(trials.len(), |t| {
         let (_, layout, (seed, penalty)) = trials[t];
         let placed: Vec<Instruction> = lowered.iter().map(|i| i.relabel(layout)).collect();
-        let networks = synthesize_on(&placed, graph, seed, penalty)?;
+        let networks = synthesize_on(&placed, graph, seed, penalty, trees.as_ref())?;
         let mut kinds = Vec::new();
         for (network, wires) in networks {
             let network = commutative_cancellation(phase_folding(merge_rotations(network)));

@@ -17,14 +17,18 @@ stated) and only comparable within that run.
 
 In priority order. Replace this list at the end of each run.
 
-1. **Chip network time** (2026-11-27; 0.4.17 adds 1.48–1.76× with CX
-   on the chip Hamiltonians, 1.15–1.49× with CZ). Hamiltonian-16 with CX
-   about 2.3 s (Qiskit 0.1 s): about 9 layouts × 12 trials, each with two
-   tails and two routings. Candidate cuts: fewer trials on the placed
-   layouts (half the trials left 10142 held-out CNOTs against 10068,
-   measured with one best of all); dedupe placements whose rotation costs
-   tie; route only the routed-tail ending when its raw estimate is close;
-   incremental tree costs.
+1. **Chip network time, what is left** (2026-11-29; 0.4.18 halved it
+   with identical outputs). Hamiltonian-16 with CX 1.16 s paired (Qiskit
+   0.08 s), 51.5 G instructions: the on-chip synthesis 34.0 G (most of it
+   the scoring loop `changes_on`, nine candidates per Pauli and pair; the
+   chip tail `pair_from` 3.4 G), the initial SABRE layout 8.8 G (shared by
+   every circuit), the physical pipelines 3.6 G. The chunked `TreeCosts`
+   costs 8.5 G over a table made whole (43.0 G, 0.99 s), which cost small
+   chip rows up to 1.4×: a table kept across compilations of the same chip
+   (process-wide, keyed by the couplings) would have both. Also untried:
+   per-Pauli caches of the nine changes per edge, invalidated by `emit`
+   (exact: the changes are whole numbers); a tighter tail bound (the
+   second image's qubits); fewer trials (not exact, see 0.4.17 numbers).
 2. **A better placement objective or search** (2026-11-27). The sum of
    spanning-tree costs with first-improvement exchanges: the greedy start
    alone was worse than SABRE's layouts (10936 against 10463 held-out),
@@ -37,7 +41,8 @@ In priority order. Replace this list at the end of each run.
    `clifford_on`, or synthesizing the tail backwards from the final layout
    so its last CXs cancel against the network's.
 4. **CZ device time, by doing less per round.** The 16-qubit Hamiltonian
-   on the chip takes about 4.3 s now (2026-11-27 paired; Qiskit 0.08 s).
+   on the chip takes about 2.9 s now (2026-11-29 paired; Qiskit 0.12 s),
+   most of it the rounds after routing.
    Pruning candidates does not work (2026-11-17, **Didn't work**). The big
    lever left is incremental rounds: rerun only the parts of the circuit
    the last round changed.
@@ -61,6 +66,7 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 | Date | Version | Change | Effect |
 |---|---|---|---|
+| 2026-11-29 | 0.4.18 | Chip network speed-ups with identical outputs (`pauli_network.rs`): one table of spanning-tree costs for every trial of a compilation, indexed by the support and made in 2 KB chunks as needed (`TreeCosts`, chips up to 20 qubits; each trial had its own hash map: 9 M trees again, 4 lookups per Pauli and pair); the scoring loop reads the nine candidates' occupancies side by side (`occupancies_after`) and picks the table or map once per pair; the chip tail prices rows in the order of a lower bound on their CXs and stops when no row left can win, ties broken in the old (t, row) order (`clifford_on`) | 112 benchmark compilations + 44 held-out byte-identical. Hamiltonian-16 CX 82.9 G → 51.5 G instructions (43.0 G with a whole table); tail pricings 146 458 → 60 394, `pair_from` 9.8 → 3.4 G. Paired (wheels, medians of 9): chip Hamiltonian-8 / -16 CX 286 → 184 ms, 2.50 → 1.16 s; CZ 622 → 577 ms, 4.42 → 2.93 s; held-out CX 14.9 → 8.6 s (0.58× geo), CZ 35.1 → 28.4 s (0.82×); chip rows 0.89× CX, 0.98× CZ; chip Heisenberg 1.04–1.06× (+0.4 ms); all-to-all 0.995× / 0.979× (untouched paths, noise) |
 | 2026-11-27 | 0.4.17 | Placements chosen for the chip network's rotations (`placement`, `pauli_network.rs`: first-improvement exchanges of two physical qubits lowering the sum of the rotations' spanning-tree costs, from each SABRE layout and from a greedy growth after Vuorenkoski and Meijer-van de Griend, arXiv:2605.03545); trials from SABRE's layouts and the new ones, the best of each ending from each group optimized (`networks_on_chip`, `device.rs`), so never worse | Chip CX Hamiltonian-8 187 / 443 → 186 / 430, -16 1063 / 1894 → 1035 / 1957; CZ -16 1030 / 3952 → 1010 / 3833; chip 2q vs Qiskit 0.879× → 0.877× (CX), 0.858× → 0.857× (CZ). Held-out 22 Hamiltonians (6–16 q): CX 10463 / 21300 → 10068 / 20220 (−3.8%), CZ 10214 / 39643 → 9963 / 38571 (−2.5%); none more 2q; 3 CX rows more gates in all (at most +46). Other rows identical. Time chip Hamiltonians CX 1.48× / 1.76× (8 / 16 q; -16 1.31 → 2.30 s), CZ 1.15× / 1.49× (2.89 → 4.31 s); other rows 0.88–1.08× (noise) |
 | 2026-11-25 | 0.4.16 | The chip network's final Clifford synthesized on the chip too (`clifford_on`, `pauli_network.rs`: row by row, both images of a row gathered onto a free qubit along a Steiner tree of the free qubits, X image or Z image first, whichever needs fewer CXs; the row and qubit with fewest CXs, never a cut vertex of the free qubits; after Winderl et al., arXiv:2309.08972). Each trial keeps both endings (on the chip, or as before routed); the best of each is optimized (`networks_on_chip`, `device.rs`), so never worse | Chip CX Hamiltonian-8 189 / 465 → 187 / 443, -16 1078 / 1903 → 1063 / 1894; CZ 184 / 742 → 181 / 730, 1095 / 4198 → 1030 / 3952; chip 2q vs Qiskit 0.880× → 0.879× (CX), 0.862× → 0.858× (CZ). Held-out 22 Hamiltonians (6–16 q): CX 10874 / 21675 → 10463 / 21300, CZ 10589 / 40489 → 10214 / 39643; none more 2q (21 / 19 of 22 fewer), 5 + 5 more gates in all (at most +56). Other rows identical. Time chip Hamiltonians 1.10–1.38× (paired; CX -8 170 → 235 ms, -16 1.45 → 1.67 s; CZ 476 → 640 ms, 3.60 → 3.96 s), chip geometric mean 1.07× CX, 1.03× CZ |
 | 2026-11-23 | 0.4.15 | Pauli networks synthesized on the chip's pairs (`synthesize_on`, `pauli_network.rs`: CXs only on coupled pairs a first-layer rotation touches, scored by spanning-tree cost `tree_cost` under the chip's distances, Clifford weight 0.2, patience 32, forced moves along shortest paths; `networks_on_chip`, `device.rs`: 12 trials from each routed layout, cleaned, routed, best by CXs + SWAP cost optimized as one more candidate) | Chip CX Hamiltonian-8 335 / 634 → 189 / 465, -16 1321 / 2089 → 1078 / 1903; CZ 307 / 1099 → 184 / 742, 1231 / 4201 → 1095 / 4198; chip 2q vs Qiskit 0.924× → 0.880× (CX), 0.897× → 0.862× (CZ). Held-out 24 Hamiltonians (6–16 q): all 15–35% fewer 2q (CX 8145 → 6004, CZ 7471 → 5799). Other rows identical. Time Hamiltonian-16 2.83× CX (0.49 → 1.39 s), 1.46× CZ |
@@ -156,6 +162,12 @@ Held-out set: 12 random Hamiltonians (seeds 100n+7, 100n+8, n = 6–16) on the 1
 - **One best of all layouts per ending** (2026-11-27, before ranking SABRE's and the placed layouts apart): CZ held-out 9 qubits seed 907 258 → 259 CZs (a placement won the ranking and lost once optimized). Ranking the two groups apart (4 candidates optimized instead of 2) fixed it: CZ 9963, CX 10068, none worse.
 - **Ruled out while measuring**: a held-out script that checked outputs against the `PauliEvolutionGate` circuit failed every row and ran slowly: Qiskit's `Statevector` exponentiates it exactly; check against the decomposed circuit. A 12-qubit dense-unitary unit test ran for over 10 minutes; the device test uses 8 qubits.
 
+**Chip network speed (`pauli_network.rs` `TreeCosts`, `clifford_on`, 2026-11-29)**
+- **The whole table made for every compilation** (`Vec<AtomicU16>` of 2^19 entries, 1 MB, written at the start of `networks_on_chip`). Hamiltonian-16 CX 2.50 → 1.1 s, but the chip Heisenberg chain 6.6 → 9.3 ms (1.4×, medians of 5) and other small chip rows up to 1.16×: writing and faulting in 1 MB cost more than they saved. Shipped: 2 KB chunks behind `OnceLock`s, made on first use (Heisenberg then 1.04–1.06×), at 51.5 G instructions on Hamiltonian-16 CX against 43.0 G for the whole table (0.99 against about 1.05 s).
+- **Occupancies per candidate in `Candidate`** (a `[u8; 16]` per table, read through `tables.iter().flatten()`): exact, but 50.3 → 49.4 G only once laid out side by side per pair of letters (`occupancies_after`, kept as it is simple); the per-candidate version was not measured apart.
+- **Tail bound without reordering** (skip a row when its bound exceeds the best so far, in the old loop order): exact, 65 679 of 146 458 pricings skipped; pricing in bound order with an early stop left 60 394 priced. Shipped the ordered one.
+- **Ruled out while testing**: a tail test comparing bounded against unbounded pricing, both in the sorted order, could not catch a dropped tie-break (the mutation changed the benchmark Hamiltonian-16 to 1034 CNOTs, a different network); 1200 extra random cases did not help. The unbounded path now prices in the old loop order, and the 24-case test catches it.
+
 **CZ devices (`passes.rs`, `until_fixed_point`)**
 - **Rounds without the last-pass single-qubit shift, then one final full pass ("mode 2")** (2026-11-03). Hamiltonian-16 4430 gates in 4896 ms against mode 1's 4572 in 4445 ms. But it was worse on Clifford+T-8 (229 vs 227), QAOA-16 (713 vs 704), QAOA-8 (363 vs 360), Hamiltonian-8 (1334 vs 1333) and slightly worse on CX rows. Mode 1 shipped.
 - **Per-CZ H-side orientation** (2026-11-03, Python prototype on device output plus one recompile). Choose which qubit of each CZ takes the H, scored by "neighbouring runs become diagonal" or by √X count. Gates against a plain second pass:
@@ -212,6 +224,8 @@ Held-out set: 12 random Hamiltonians (seeds 100n+7, 100n+8, n = 6–16) on the 1
 - **"Shortest Path in Pauli Forest"** (Vuorenkoski and Meijer-van de Griend, arXiv:2605.03545, 2026) (2026-11-27). Read for its placement (used, as the greedy start of `placement`); its synthesis (shortest paths in a graph of Pauli frames, nearest gadget first, Clifford tableau synthesis at the end) was not built: QCC's greedy already shares CXs and is scored by trees. The paper reports its mapping helps only below roughly 20–40 gadgets on a 16-qubit line, and here the greedy placement alone was worse than SABRE's layouts.
 - **Rustiq / PauliOpt architecture-aware synthesis via Steiner trees** (2026-11-23): QCC's `tree_cost` uses a metric spanning tree (at most 2× the Steiner tree); a true Steiner heuristic would score more exactly at more cost per candidate. Not tried.
 
+- **External research, 2026-11-29.** Searched arXiv 2025–26 for architecture-aware Pauli-exponential synthesis and placement: "Shortest Path in Pauli Forest" (arXiv:2605.03545, already used for 0.4.17's placement), PHOENIX (arXiv:2504.03529: reports 36% fewer CNOTs than Paulihedral on heavy-hex; still not compared here, see Next), a Digital-Annealer QUBO mapping (arXiv:2605.11500, special hardware), QuMeld mapping benchmarks (arXiv:2603.01578). None beat a measured weakness faster than the chip network's time (Next item 1 since 2026-11-27), which could be checked byte for byte today.
+
 ## Method lessons
 
 - **Timing on the VM.**
@@ -249,4 +263,6 @@ Held-out set: 12 random Hamiltonians (seeds 100n+7, 100n+8, n = 6–16) on the 1
 - **A ranking that mixes old and new candidates can lose a row** (2026-11-27): adding layouts to a pool ranked by estimate made one held-out CZ row 1 CZ worse; ranking the new group apart and optimizing both bests made the change never worse. Check per-row regressions, not only totals.
 - **The held-out set is a script now** (2026-11-27): `benchmarks/compilation/heldout.py [--basis cx|cz]` (state-checked; 15 s CX, 36 s CZ). Earlier runs kept it in scratch space; use it, so site numbers link to a script.
 - **Held-out harness first, then flags** (2026-11-27): one throwaway env var with bit flags (which layouts, which trials) and the held-out script gave every variant's totals in 10–15 s each with CX; CZ (40 s) only for the shortlisted one.
-
+- **Compare a fast path with the old order, not the new one** (2026-11-29): a "same choice as pricing everything" test must run the reference in the original loop order; with both in the new order, a dropped tie-break passed every test while changing a benchmark output. Mutation-check the tie-break, not only the bound.
+- **Fixed costs show on the small rows** (2026-11-29): a per-compilation 1 MB table halved the big Hamiltonian and made the 6 ms Heisenberg chain 1.4× slower; check every chip row in the paired run, not only the target.
+- **Paired harness for chip and held-out** (2026-11-29): scratch `pair.py` runs two workers (old wheel venv, new wheel venv), every benchmark row all-to-all and on the chip plus the 44 held-out compilations, hashes each output (QASM + permutation) and prints per-row medians and geometric means; 0 differences is the byte-for-byte check. About 25 minutes at 9 / 3 repetitions.
