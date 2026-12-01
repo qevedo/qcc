@@ -8,6 +8,74 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-01 — The chip network for small Clifford+T circuits (0.4.19)
+
+**What.** `core/src/pauli_network.rs`, `core/src/device.rs`,
+`core/src/passes.rs`: on a chip, the Pauli network synthesized on the
+chip's pairs (`networks_on_chip`) is now also tried on any circuit of up to
+10 logical qubits with a non-Clifford rotation that every routing needed
+SWAPs for (`promising_on_chip`), not only on circuits with three or more
+CXs per rotation (`promising`, unchanged off a device). It is one more
+candidate, optimized beside the routed ones and kept only if cheapest.
+`lowered_to_cx` splits the lowering out of `lowered_for_network`.
+`benchmarks/compilation/heldout.py --family clifford_t` adds 12 held-out
+random Clifford+T circuits (6–16 qubits, seeds 5000 + 100n + 7 and + 8).
+
+**Why.** The chip's Clifford+T rows were its largest overhead: 73 CNOTs
+all-to-all became 236 routed at 8 qubits, 148 became 733 at 16. The
+network was kept off them because off a device it loses there (about one
+CX per T gate; 16 qubits 255 against 155 CNOTs, 2026-10-30), but that rule
+was set before the network could be synthesized on the chip (0.4.15): the
+network needs no routing, and routing is most of the cost on the chip. A
+throwaway switch lifting the rule measured it at once (Clifford+T-8 236 →
+198), and it is exact and never worse by construction, so it could be
+verified end to end today.
+
+**How the limit was chosen.** A tuning grid of 54 random Clifford+T
+circuits (6–16 qubits, depths 20, 40 and 80, three seeds each, not the
+held-out seeds) on the benchmark chip with CX, best routed candidate
+against best network candidate: the network won on all 18 of 6 and 8
+qubits (10–40% fewer CNOTs), on 7 of 9 of 10 qubits, and on 2 of 27 from
+12 up, at every depth (16 qubits at depth 80: 2193–2483 against 1376–1600
+routed). The win depends on the qubits, not the depth: the whole circuit's
+Pauli strings and its final Clifford spread over more of the chip. The
+SWAP condition came from the 8-qubit Heisenberg chain, which lays out on a
+path without SWAPs: without the condition it took 40 ms instead of 6 for
+the same circuit.
+
+**Measured** (4-vCPU Xeon VM; `device.py` and `heldout.py` complete runs,
+every output checked). On the chip with CX: Clifford+T-8 236 / 506 →
+198 / 486 (Qiskit 249 / 546), adder-8 57 / 148 → 55 / 153; with CZ:
+Clifford+T-8 227 / 826 → 199 / 825 (Qiskit 251 / 949). Geometric means
+over Qiskit's level 3, two-qubit gates: 0.877× → 0.865× with CX, 0.857×
+→ 0.850× with CZ; all gates 0.788× and 0.803× as before. No other row
+changed. Held-out Clifford+T: CX 4929 / 9190 → 4645 / 8990, CZ 4612 /
+17991 → 4378 / 17345; at 6–10 qubits 1340 → 1056 CNOTs (−21%) and 1278
+→ 1044 CZs (−18%); 11 of 12 fewer two-qubit gates, none more; one (10
+qubits, CX, seed 6007) 306 / 597 → 292 / 672, more gates in all, as QCC's
+cost ordering puts two-qubit gates first. 12–16 qubits unchanged. The 44
+held-out Hamiltonian compilations (CX and CZ) are byte for byte the same.
+All-to-all (`check.py`) unchanged. Time, paired against 0.4.18 (wheels,
+interleaved, medians of 7 on the benchmark rows, 3 held-out):
+Clifford+T-8 32 → 83 ms with CX and 97 → 215 ms with CZ; QFT-8, QAOA-8
+and the adder-8 (CZ), which gain nothing, 1.9–3.4× (6–36 → 19–99 ms);
+held-out Clifford+T 1.62× (CX) and 1.42× (CZ) in geometric mean, all of
+it at 6–10 qubits; rows of 12 qubits and up, Heisenberg, GHZ and the
+Hamiltonians as before. Chip median time in `device.py` 24 → 33 ms with
+CX, 65 → 109 ms with CZ (single runs; Qiskit's own median 30 → 20 and
+22 → 30 ms between the two runs).
+
+**Learned.** Lifting `promising` everywhere also helped the 6-qubit
+held-out circuits through the logical (all-to-all) network: 79 and 73
+CNOTs on the chip against 89 and 77 shipped, and all-to-all 52 → 49 and
+56 → 50; 8 qubits and up all-to-all unchanged. A test now checks that
+small Clifford+T circuits on a heavy-hex cell stay equivalent, never get
+worse, and mostly get cheaper; it fails with the old rule.
+
+**Next.** Windows of a few layers synthesized as networks on the chip, for
+Clifford+T of 12 qubits and more; the logical network for the smallest
+circuits; the small rows' time (fewer trials, or a first trial deciding).
+
 ## 2026-11-29 — The chip network in half the time, with the same outputs (0.4.18)
 
 **What.** `core/src/pauli_network.rs`:

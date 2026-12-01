@@ -1104,6 +1104,15 @@ pub(crate) fn lowered_for_network(
     instructions: &[Instruction],
     native: &[String],
 ) -> Option<Vec<Instruction>> {
+    lowered_to_cx(instructions, native).filter(|l| crate::pauli_network::promising(l))
+}
+
+/// The circuit lowered to `native` with CX as its two-qubit gate, as the
+/// Pauli network reads it.
+pub(crate) fn lowered_to_cx(
+    instructions: &[Instruction],
+    native: &[String],
+) -> Option<Vec<Instruction>> {
     let via = if native.iter().any(|g| g == "cx") {
         native.to_vec()
     } else {
@@ -1114,7 +1123,7 @@ pub(crate) fn lowered_for_network(
     for inst in instructions {
         lowered.extend(lowering.lower(inst).ok()?);
     }
-    crate::pauli_network::promising(&lowered).then_some(lowered)
+    Some(lowered)
 }
 
 /// `native` with CX as its two-qubit gate, if its two-qubit gates are

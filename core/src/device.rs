@@ -13,10 +13,12 @@ use crate::ir::{Instruction, cost};
 use crate::linalg::{M2, equal_up_to_phase4, kron};
 use crate::lower::{Lowering, SynthesisCache};
 use crate::passes::{
-    Last, commutative_cancellation, lowered_for_network, merge_single_qubit_runs, network_trials,
+    Last, commutative_cancellation, lowered_to_cx, merge_single_qubit_runs, network_trials,
     on_the_same_pairs, with_and_without_network,
 };
-use crate::pauli_network::{TreeCosts, merge_rotations, placement, synthesize_on};
+use crate::pauli_network::{
+    TreeCosts, merge_rotations, placement, promising_on_chip, synthesize_on,
+};
 use crate::phase_folding::phase_folding;
 use crate::routing::{CouplingGraph, SabreOptions, layout_and_route_and_first, route};
 use crate::two_qubit::kak;
@@ -167,10 +169,15 @@ fn compile_with(
         .collect();
     // A circuit of Pauli rotations is also synthesized again on the chip's
     // own pairs, from the layouts the routings found, and routed as one more
-    // candidate (see `networks_on_chip`).
+    // candidate (see `networks_on_chip`); so is any small circuit with a
+    // non-Clifford rotation that every routing needed SWAPs for
+    // (`promising_on_chip`), as routing costs Clifford+T layers more than
+    // the network does there.
+    let needs_swaps = routings.iter().all(|(_, r)| r.swaps > 0);
     let lowered = on_chip
-        .then(|| lowered_for_network(&instructions, &native))
-        .flatten();
+        .then(|| lowered_to_cx(&instructions, &native))
+        .flatten()
+        .filter(|l| promising_on_chip(l, logical, needs_swaps));
     if let Some(lowered) = lowered {
         jobs.extend(networks_on_chip(&lowered, logical, &jobs, &graph, options));
     }
@@ -539,6 +546,56 @@ mod tests {
 
     #[test]
     fn networks_on_the_chip_are_never_worse_and_keep_the_circuit() {
+        // Pauli exponentials on random qubits are the kind of circuit the
+        // chip's own networks are for: most get fewer two-qubit gates.
+        let cheaper = networks_on_chip_against_routing(41, |rng, n| {
+            crate::testing::pauli_exponentials(rng, n, 3 * n)
+        });
+        assert!(cheaper >= 4, "{cheaper}");
+    }
+
+    #[test]
+    fn small_clifford_t_circuits_get_networks_on_the_chip() {
+        // Random layers of CX, H, S and T, as the benchmark's Clifford+T
+        // circuits: about one CX per T, which `promising` turns down, and
+        // which routing on the chip costs about three times over.
+        let cheaper = networks_on_chip_against_routing(43, |rng, n| {
+            let mut circuit = Vec::new();
+            for _ in 0..12 {
+                let mut order: Vec<usize> = (0..n).collect();
+                for i in (1..n).rev() {
+                    order.swap(i, rng.below(i + 1));
+                }
+                for pair in order.chunks_exact(2) {
+                    if rng.below(2) == 0 {
+                        circuit.push(Instruction::gate("cx", [pair[0], pair[1]], []));
+                    }
+                }
+                for q in 0..n {
+                    match rng.below(4) {
+                        0 => circuit.push(Instruction::gate("h", [q], [])),
+                        1 => circuit.push(Instruction::gate("s", [q], [])),
+                        2 => circuit.push(Instruction::gate("t", [q], [])),
+                        _ => {}
+                    }
+                }
+            }
+            assert!(promising_on_chip(&circuit, n, true));
+            assert!(!crate::pauli_network::promising(&circuit));
+            circuit
+        });
+        assert!(cheaper >= 4, "{cheaper}");
+    }
+
+    /// Compiles eight circuits of `circuits` (6–8 qubits, CX and CZ) onto a
+    /// heavy-hex cell with and without the chip's own networks, checks that
+    /// the networks are never worse and that every output is on the chip's
+    /// pairs and equals its input, and returns how many got fewer two-qubit
+    /// gates with them.
+    fn networks_on_chip_against_routing(
+        seed: u64,
+        circuits: impl Fn(&mut Rng, usize) -> Vec<Instruction>,
+    ) -> usize {
         // A heavy-hex cell (a ring of 6) with two tails: degree 3 at most.
         let edges = [
             (0, 1),
@@ -559,13 +616,13 @@ mod tests {
             trials: 4,
             ..routing_options()
         };
-        let mut rng = Rng::new(41);
+        let mut rng = Rng::new(seed);
         let mut cheaper = 0;
         for native in [["rz", "sx", "x", "cx"], ["rz", "sx", "x", "cz"]] {
             let native: Vec<String> = native.iter().map(|g| g.to_string()).collect();
             for k in 0..4 {
                 let n = 6 + k % 3;
-                let circuit = crate::testing::pauli_exponentials(&mut rng, n, 3 * n);
+                let circuit = circuits(&mut rng, n);
                 let compile = |on_chip| {
                     compile_with(circuit.clone(), native.clone(), &device, &options, on_chip)
                         .unwrap()
@@ -608,9 +665,7 @@ mod tests {
                 ));
             }
         }
-        // Pauli exponentials on random qubits are the kind of circuit the
-        // chip's own networks are for: most get fewer two-qubit gates.
-        assert!(cheaper >= 4, "{cheaper}");
+        cheaper
     }
 
     #[test]

@@ -57,6 +57,42 @@ const CX_PER_ROTATION: usize = 3;
 /// Whether the synthesis is worth trying on `instructions`, by their
 /// two-qubit gates per non-Clifford Z rotation.
 pub fn promising(instructions: &[Instruction]) -> bool {
+    let (rotations, two_qubit) = rotations_and_two_qubit_gates(instructions);
+    rotations > 0 && rotations <= MAX_ROTATIONS && two_qubit >= CX_PER_ROTATION * rotations
+}
+
+/// Circuits of up to this many qubits are worth a network on a chip whatever
+/// their two-qubit gates per rotation. Routing is what changes the balance
+/// there: Clifford+T layers that need about one CX per T rotation off a
+/// device need three or more once routed on the heavy-hex chip, and the
+/// network, synthesized on the chip's pairs, does not route at all. On 54
+/// random Clifford+T circuits (depths 20, 40 and 80, three seeds each) on
+/// the benchmark's 19-qubit chip, the network needed fewer CNOTs than the
+/// routed circuit on all 18 of 6 and 8 qubits (10–40% fewer: 8 qubits at
+/// depth 40, 216–248 against 140–178), on 7 of 9 of 10 qubits, and on 2 of
+/// 27 from 12 qubits up, at any depth: the Pauli strings and the Clifford
+/// left at the end span more of the chip as the qubits grow (16 qubits at
+/// depth 80: 2193–2483 against 1376–1600). On the 12 held-out ones of
+/// `benchmarks/compilation/heldout.py --family clifford_t` (6–16 qubits,
+/// other seeds), the 6 of up to 10 qubits went from 1340 to 1056 CNOTs.
+const SMALL_ON_CHIP: usize = 10;
+
+/// Whether the synthesis on a chip's pairs is worth trying on
+/// `instructions`, a circuit of `qubits` logical qubits that routing could
+/// not lay out without SWAPs if `needs_swaps`: as [`promising`], or any
+/// circuit with a non-Clifford rotation on up to [`SMALL_ON_CHIP`] qubits
+/// that needs SWAPs. Without SWAPs there is no routing to save, and the
+/// network only cost time: the 8-qubit Heisenberg chain, laid out on a path
+/// of the chip, took 40 ms instead of 6 for the same circuit.
+pub fn promising_on_chip(instructions: &[Instruction], qubits: usize, needs_swaps: bool) -> bool {
+    let (rotations, two_qubit) = rotations_and_two_qubit_gates(instructions);
+    rotations > 0
+        && rotations <= MAX_ROTATIONS
+        && (two_qubit >= CX_PER_ROTATION * rotations || needs_swaps && qubits <= SMALL_ON_CHIP)
+}
+
+/// The non-Clifford Z rotations and the two-qubit gates of `instructions`.
+fn rotations_and_two_qubit_gates(instructions: &[Instruction]) -> (usize, usize) {
     let mut rotations = 0;
     let mut two_qubit = 0;
     for inst in instructions {
@@ -72,7 +108,7 @@ pub fn promising(instructions: &[Instruction]) -> bool {
             _ => {}
         }
     }
-    rotations > 0 && rotations <= MAX_ROTATIONS && two_qubit >= CX_PER_ROTATION * rotations
+    (rotations, two_qubit)
 }
 
 /// `i^phase · Π_q X_q^{x_q} Z_q^{z_q}`, each qubit's X before its Z.

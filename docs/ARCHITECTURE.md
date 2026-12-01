@@ -282,7 +282,7 @@ order as nine passes, so they are the same numbers (since 0.4.10; the
 32-qubit Hamiltonian compiles in a third of the time it took before).
 
 It runs only on circuits with three or more CXs per non-Clifford rotation
-(at most 400 rotations) and on all-to-all devices, and its result is kept
+(at most 400 rotations; on a chip also on small circuits, see below), and its result is kept
 only when it needs no more two-qubit gates and no more gates in all than
 the direct compilation. On one Trotter step of random Hamiltonians QCC then
 uses 47.1% fewer CXs than Qiskit's level 3 at 8 qubits, 20.4% at 16 and
@@ -323,7 +323,9 @@ qubits (`core/src/device.rs`):
    what the optimized circuit needs, so the wider search alone could make
    a circuit worse.
 5. For a circuit of Pauli rotations (where the all-to-all pipeline tries
-   Pauli networks), one more candidate: from each initial layout of
+   Pauli networks), and for any circuit of up to 10 qubits with a
+   non-Clifford rotation that routing needed SWAPs for (Clifford+T, since
+   0.4.19: `promising_on_chip`), one more candidate: from each initial layout of
    step 3, and from placements chosen for the rotations themselves (each
    of those layouts improved by exchanges that lower the rotations'
    spanning-tree costs, and one grown greedily; `placement`, after
@@ -345,8 +347,8 @@ The result is a circuit on a register `q` of the device's qubits;
 `Circuit.initial_layout` and `Circuit.output_permutation` say on which
 physical qubit each logical qubit starts and ends. A circuit whose two-qubit
 gates already act on coupled pairs keeps its layout. On a 19-qubit
-heavy-hex chip (`benchmarks/compilation/device.py`) this uses 12–14% fewer
-two-qubit gates than Qiskit's level 3 (0.877× with CX, 0.857× with CZ), and
+heavy-hex chip (`benchmarks/compilation/device.py`) this uses 13–15% fewer
+two-qubit gates than Qiskit's level 3 (0.865× with CX, 0.850× with CZ), and
 20–21% fewer gates in all.
 
 Still to come: technology-specific constraints from `DeviceSpec.gate_rules`,

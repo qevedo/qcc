@@ -30,7 +30,9 @@ circuits. When QCC improves, rerun `run.py` to record it.
 (below). `heldout.py` compiles the 22 held-out random Hamiltonians (6–16
 qubits, seeds 100n + 7 and 100n + 8) onto the chip of `device.py` and checks
 them; the held-out totals of the chip network changes below come from it
-(0.4.17: 10068 CNOTs with CX, 9963 CZs with CZ).
+(0.4.17: 10068 CNOTs with CX, 9963 CZs with CZ). With `--family clifford_t`
+it compiles 12 held-out random Clifford+T circuits (6–16 qubits) instead
+(0.4.19: 4645 CNOTs, 4378 CZs).
 
 The suite follows the kinds of circuits of
 [ucc-bench](https://github.com/unitaryfoundation/ucc-bench), but its code and
@@ -299,21 +301,22 @@ heavy-hex chip with QCC alone (`compile_circuit` with the chip's couplings:
 it optimizes, lays out, routes and optimizes again; see
 `docs/ARCHITECTURE.md`), with Qiskit at level 3, and with Qiskit using QCC as
 its optimization stage, and checks every output's state
-(`results/device.csv`; last run for 0.4.18, on a 4-vCPU Xeon VM). Geometric means over
+(`results/device.csv`; last run for 0.4.19, on a 4-vCPU Xeon VM). Geometric means over
 Qiskit's level 3:
 
 | gates | compiler | two-qubit gates | all gates | median time |
 |---|---|---|---|---|
-| {rz, sx, x, cx} | QCC | 0.877× | 0.788× | 24 ms |
+| {rz, sx, x, cx} | QCC | 0.865× | 0.788× | 33 ms |
 |  | Qiskit + QCC | 0.969× | 0.839× | 30 ms |
-| {rz, sx, x, cz} | QCC | 0.857× | 0.803× | 65 ms |
+| {rz, sx, x, cz} | QCC | 0.850× | 0.803× | 109 ms |
 |  | Qiskit + QCC | 0.929× | 0.830× | 81 ms |
 
-Qiskit's own median in the same run: 30 ms with CX, 22 ms with CZ (32 and
-22 ms in the 0.4.17 run, 31 and 40 ms in the 0.4.16 run: medians of single
-compilations move this much between runs on this VM). The 16-qubit
-Hamiltonian, the slowest row, took 1.04 s with CX and 2.81 s with CZ in
-this run (Qiskit 0.08 and 0.12 s).
+Qiskit's own median in the same run: 20 ms with CX, 30 ms with CZ (30 and
+22 ms in the 0.4.18 run, 32 and 22 ms in the 0.4.17 run: medians of single
+compilations move this much between runs on this VM). QCC's medians rose
+with 0.4.19, which tries a network on the small rows too (below). The
+16-qubit Hamiltonian, the slowest row, took 1.14 s with CX and 2.84 s with
+CZ in this run (Qiskit 0.11 and 0.09 s).
 
 Two-qubit gates / all gates with CX:
 
@@ -329,9 +332,9 @@ Two-qubit gates / all gates with CX:
 |  | 16 | 15 / 18 | 15 / 18 | 15 / 18 |
 | Heisenberg | 8 | 84 / 267 | 84 / 356 | 84 / 297 |
 |  | 16 | 180 / 559 | 180 / 760 | 180 / 625 |
-| Adder | 8 | 57 / 148 | 72 / 184 | 59 / 157 |
+| Adder | 8 | 55 / 153 | 72 / 184 | 59 / 157 |
 |  | 16 | 146 / 395 | 180 / 452 | 157 / 398 |
-| Clifford+T | 8 | 236 / 506 | 249 / 546 | 249 / 475 |
+| Clifford+T | 8 | 198 / 486 | 249 / 546 | 249 / 475 |
 |  | 16 | 733 / 1206 | 774 / 1394 | 772 / 1200 |
 | Hamiltonian | 8 | 186 / 430 | 425 / 867 | 425 / 682 |
 |  | 16 | 1035 / 1957 | 1463 / 2348 | 1463 / 1982 |
@@ -536,6 +539,35 @@ Two-qubit gates / all gates with CX:
   version made the whole table (1 MB) for every compilation, which cost
   that chain 1.4× (6.6 → 9.3 ms); the table is now made in 2 KB chunks.
   With CZ most of the time is still the rounds after routing.
+- 0.4.19 tries the chip network on small circuits whatever their gates.
+  Off a device the network only pays where a rotation's CX ladders cost
+  three or more CXs (`promising`); Clifford+T layers need about one per T
+  gate and the network lost there (16 qubits: 255 CNOTs against 155).
+  Routed on the chip, the same layers cost three to five CXs per T, and
+  the network, built on the chip's pairs, needs no routing. So any
+  circuit with a non-Clifford rotation, of up to 10 qubits, that every
+  routing needed SWAPs for, is now synthesized on the chip too
+  (`promising_on_chip` in `core/src/pauli_network.rs`), as one more
+  candidate, kept only if cheapest, so no circuit can get costlier. The
+  limit comes from 54 random Clifford+T circuits (6–16 qubits, depths 20,
+  40 and 80, three seeds each): the network won on all 18 of 6 and 8
+  qubits (10–40% fewer CNOTs), on 7 of 9 of 10 qubits and on 2 of 27 from
+  12 up, at any depth, as its Pauli strings and final Clifford spread
+  over more of the chip. With CX, Clifford+T at 8 qubits goes 236 / 506
+  → 198 / 486 and the adder 57 / 148 → 55 / 153 (2 fewer CNOTs, 5 more
+  gates in all, as QCC's cost ordering puts two-qubit gates first); with
+  CZ Clifford+T 227 / 826 → 199 / 825. No other row changed, and the 44
+  held-out Hamiltonian compilations are byte for byte the same. On the 12
+  held-out Clifford+T circuits (`heldout.py --family clifford_t`, seeds
+  5000 + 100n + 7 and + 8): CX 4929 / 9190 → 4645 / 8990, CZ 4612 /
+  17991 → 4378 / 17345; at 6–10 qubits 1340 → 1056 CNOTs (−21%) and 1278
+  → 1044 CZs (−18%), 11 of 12 fewer, none more; one (10 qubits, CX) has
+  292 / 672 against 306 / 597; 12–16 qubits unchanged. It costs time on
+  the small rows the network is now tried on: paired against 0.4.18
+  (wheels, medians of 7), Clifford+T-8 32 → 83 ms with CX and 97 → 215 ms
+  with CZ, and QFT-8, QAOA-8 and the adder-8, which gain nothing, 1.9–3.4×
+  (6–36 ms → 19–99 ms); rows of 12 qubits and up, and the Heisenberg
+  chain and GHZ, which route without SWAPs, as before.
 - For CZ the pipeline is not a fixed point, as it nearly is for CX: it
   reads the circuit through CX (each CZ as H·CX·H) so that phase folding
   sees parities, then translates it back, and each translation leaves the
