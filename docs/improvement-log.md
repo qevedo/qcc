@@ -8,6 +8,66 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-03 — The Pauli network for the smallest circuits (0.4.20)
+
+**What.** `core/src/pauli_network.rs`: `promising` now also accepts any
+circuit acting on up to 6 qubits (`SMALL`) with a non-Clifford rotation,
+whatever its CXs per rotation; the old rule is `dense_in_cx`. The network
+is still one more candidate, kept only when it needs no more two-qubit
+gates and no more gates in all. `core/src/device.rs`: when the logical
+network was tried only because the circuit is small, its routings are one
+more routed candidate and seed a second group of the chip's own networks,
+ranked apart from the first, which starts from the direct candidate's
+routings exactly as before. New `benchmarks/compilation/small.py`: 30
+held-out circuits of 3–6 qubits, QCC against Qiskit's level 3, all-to-all
+or on the chip, every output checked. New test
+`small_circuits_get_networks_whatever_their_cxs_per_rotation` (fails with
+`SMALL = 0`).
+
+**Why.** Next item 2 of 2026-12-01: lifting `promising` had already shown
+6-qubit Clifford+T gains (52 → 49, 56 → 50 all-to-all). It was a measured
+weakness, exact and never worse by the existing keep rule, so verifiable
+end to end today; the benchmark had no rows under 8 qubits, so small
+circuits, common in practice, had never been measured.
+
+**How the limit was chosen.** A tuning grid of 131 circuits of 3–10
+qubits (benchmark families, random Clifford+T at depths 20/40/80, random
+Hamiltonians, seeds 7001–7003), with the network tried on all: all-to-all
+with CX it was kept on 42 of 65 circuits of 3–6 qubits (2203 → 1920 CXs)
+and on 2 of 66 of 7–10 (5578 → 5573). The first chip version mixed the new
+routings into the chip networks' layouts and made two chip CZ rows worse
+(55 / 252 → 55 / 268); seeding the chip networks from the direct routings
+alone was never worse but kept less than half the chip gain (3 qubits, CX:
+187 → 175 against 167); two groups ranked apart kept it all, none worse.
+
+**Measured** (4-vCPU Xeon VM, complete runs, every output checked).
+`small.py` totals, two-qubit / all gates, 0.4.19 → 0.4.20 (Qiskit):
+all-to-all CX 884 / 3176 → 834 / 2983 (1121 / 4397), CZ 874 / 4311 →
+830 / 4121 (1121 / 5783); chip CX 1139 / 3596 → 1126 / 3574 (2031 /
+6174), CZ 1132 / 5474 → 1122 / 5429 (2067 / 9456). All-to-all 11 (CX) and
+9 (CZ) of 30 cheaper, none costlier: Heisenberg-3 24 / 79 → 10 / 43,
+QAOA-4 24 / 76 → 18 / 68, a 4-qubit Clifford+T 36 / 130 → 21 / 86. Chip 4
+(CX) and 3 (CZ) cheaper; one CX row 36 / 116 → 34 / 122 (two-qubit gates
+first). `heldout.py --family clifford_t`: CX 4645 / 8990 → 4631 / 8963,
+CZ 4378 / 17345 → 4372 / 17340 (only the 6-qubit pair changed: 89 → 79,
+77 → 73 CNOTs). The 44 held-out Hamiltonian compilations and all 80
+benchmark compilations (all-to-all and chip, CX and CZ) byte for byte the
+same; `check.py` passes. Time, paired (wheels, interleaved, medians of 9,
+5 on the chip): benchmark rows 1.03× all-to-all and 1.00× chip (noise);
+the 120 small compilations 1.67× in geometric mean: all-to-all CX 2.64×
+(102 → 240 ms summed; QAOA-6 1.4 → 9.1 ms), CZ 1.46×, chip CX 1.53×, chip
+CZ 1.31×.
+
+**Learned.** On 3 qubits the direct pipeline leaves a lot (the
+Heisenberg chain needs 10 CXs, not 24), which suggests a stronger
+synthesis for the smallest circuits. Mixing new layouts into a ranked
+group can lose a row once optimized; rank new groups apart (as on
+2026-11-27).
+
+**Next.** Windows of layers as chip networks for larger Clifford+T; the
+small circuits' time (fewer trials when tiny); a stronger optimizer for
+3–6 qubit circuits, measured on `small.py`.
+
 ## 2026-12-01 — The chip network for small Clifford+T circuits (0.4.19)
 
 **What.** `core/src/pauli_network.rs`, `core/src/device.rs`,

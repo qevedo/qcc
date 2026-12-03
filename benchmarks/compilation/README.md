@@ -32,7 +32,9 @@ qubits, seeds 100n + 7 and 100n + 8) onto the chip of `device.py` and checks
 them; the held-out totals of the chip network changes below come from it
 (0.4.17: 10068 CNOTs with CX, 9963 CZs with CZ). With `--family clifford_t`
 it compiles 12 held-out random Clifford+T circuits (6–16 qubits) instead
-(0.4.19: 4645 CNOTs, 4378 CZs).
+(0.4.19: 4645 CNOTs, 4378 CZs; 0.4.20: 4631, 4372). `small.py` compiles 30
+held-out circuits of 3 to 6 qubits, all-to-all or on the chip, with QCC and
+Qiskit (see Small circuits, below).
 
 The suite follows the kinds of circuits of
 [ucc-bench](https://github.com/unitaryfoundation/ucc-bench), but its code and
@@ -265,6 +267,57 @@ Geometric means over the 21 circuits, relative to Qiskit, and median time:
 - Like Qiskit's default, QCC drops two-qubit interactions whose removal
   costs less than 10⁻⁹ in average gate infidelity (the QFT's tiniest
   controlled phases); see `core/src/two_qubit.rs`.
+
+## Small circuits
+
+`small.py` compiles 30 circuits of 3 to 6 qubits: QFT, QAOA, Quantum
+Volume, the Heisenberg chain and the adder of `circuits.py` at those sizes,
+and two random Clifford+T circuits and two random Hamiltonians per size
+(seeds 6000 + 100n + 7 and + 8), with QCC alone and Qiskit's level 3,
+checking every output (all-to-all against the unitary, on the chip against
+the state). Totals, two-qubit gates / all gates (0.4.20, 4-vCPU Xeon VM,
+Qiskit 2.6.0):
+
+| target | gates | QCC 0.4.19 | QCC 0.4.20 | Qiskit |
+|---|---|---|---|---|
+| all-to-all | {rz, sx, x, cx} | 884 / 3176 | 834 / 2983 | 1121 / 4397 |
+|  | {rz, sx, x, cz} | 874 / 4311 | 830 / 4121 | 1121 / 5783 |
+| heavy-hex chip | {rz, sx, x, cx} | 1139 / 3596 | 1126 / 3574 | 2031 / 6174 |
+|  | {rz, sx, x, cz} | 1132 / 5474 | 1122 / 5429 | 2067 / 9456 |
+
+0.4.20 tries the Pauli network on every circuit acting on up to 6 qubits
+that has a non-Clifford rotation (`promising` in
+`core/src/pauli_network.rs`), not only on circuits with three or more CXs
+per rotation, and keeps it, as before, only where it needs no more of
+either count. On so few qubits the rotations' Pauli strings are short and
+overlap, and the network's shared CXs pay even at about one CX per
+rotation. All-to-all with CX, 11 of the 30 got cheaper and none costlier:
+the 3-qubit Heisenberg chain 24 / 79 → 10 / 43, QAOA-4 24 / 76 → 18 / 68,
+a 4-qubit Clifford+T circuit 36 / 130 → 21 / 86; with CZ, 9 cheaper, none
+costlier. On the chip, where the network's routings also seed the chip's
+own networks (in a group ranked apart, so the old candidates all stay), 4
+got cheaper with CX and 3 with CZ; one with CX has 2 fewer CNOTs and 6 more
+gates in all (36 / 116 → 34 / 122), as QCC's cost ordering puts two-qubit
+gates first. On the held-out Clifford+T circuits of `heldout.py`, only
+the two of 6 qubits changed: 89 → 79 and 77 → 73 CNOTs, 80 → 79 and
+78 → 73 CZs (one of those 313 → 329 gates in all).
+
+The limit of 6 comes from a tuning grid of 131 circuits of 3 to 10 qubits
+(the same families, random Clifford+T at depths 20, 40 and 80 and random
+Hamiltonians on other seeds), with the network tried on all: all-to-all
+with CX it was kept on 42 of the 65 of 3 to 6 qubits (2203 → 1920 CXs) and
+on 2 of the 66 of 7 to 10 (5578 → 5573). It costs time on the small
+circuits it is tried on: paired against 0.4.19 (wheels, interleaved,
+medians of 9, 5 on the chip), the 120 compilations above took 1.67× as long
+in geometric mean: 2.64× all-to-all with CX (102 → 240 ms summed over the
+30), 1.46× with CZ (308 → 442 ms), 1.53×
+on the chip with CX (607 → 827 ms) and 1.31× with CZ (1637 → 1981 ms). The
+largest ratios are on circuits of a few milliseconds all-to-all with CX
+(QAOA-6 1.4 → 9.1 ms, the 5-qubit Heisenberg chain 2.2 → 14.6 ms); the
+slowest compilation is still a 6-qubit Hamiltonian on the chip with CZ
+(about 0.2 s, unchanged). The benchmark's rows (8 qubits and up) are byte
+for byte the same, in the same time (1.03× all-to-all, 1.00× on the chip,
+geometric means of the paired run).
 
 ## Inside Qiskit
 

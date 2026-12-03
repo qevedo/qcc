@@ -1648,7 +1648,8 @@ mod tests {
         ] {
             for round in 0..8 {
                 // Pauli exponentials, where the network is tried and often
-                // wins, and random circuits, where it is not tried.
+                // wins, and random circuits of 4 qubits, small enough for it
+                // to be tried too (`promising`), where it seldom wins.
                 let circuit = if round % 2 == 0 {
                     pauli_exponentials(&mut rng, 5, 6)
                 } else {
@@ -1682,6 +1683,84 @@ mod tests {
             }
         }
         assert!(networks >= 4, "a network was chosen {networks} times");
+    }
+
+    /// Random layers of CX, H, S and T on `n` qubits, as the benchmark's
+    /// Clifford+T circuits: about one CX per T rotation.
+    fn clifford_t_layers(rng: &mut Rng, n: usize, layers: usize) -> Vec<Instruction> {
+        let mut circuit = Vec::new();
+        for _ in 0..layers {
+            let mut order: Vec<usize> = (0..n).collect();
+            for i in (1..n).rev() {
+                order.swap(i, rng.below(i + 1));
+            }
+            for pair in order.chunks_exact(2) {
+                if rng.below(2) == 0 {
+                    circuit.push(Instruction::gate("cx", [pair[0], pair[1]], []));
+                }
+            }
+            for q in 0..n {
+                match rng.below(4) {
+                    0 => circuit.push(Instruction::gate("h", [q], [])),
+                    1 => circuit.push(Instruction::gate("s", [q], [])),
+                    2 => circuit.push(Instruction::gate("t", [q], [])),
+                    _ => {}
+                }
+            }
+        }
+        circuit
+    }
+
+    #[test]
+    fn small_circuits_get_networks_whatever_their_cxs_per_rotation() {
+        // Clifford+T layers spend about one CX per T, too few for
+        // `dense_in_cx`; on up to 6 qubits the network is tried anyway, kept
+        // only when it needs no more of either count, and often kept.
+        let mut rng = Rng::new(47);
+        let mut cheaper = 0;
+        for native in [
+            natives(&["rz", "sx", "x", "cx"]),
+            natives(&["rz", "sx", "x", "cz"]),
+        ] {
+            for round in 0..8 {
+                let n = 3 + round % 4;
+                let circuit = clifford_t_layers(&mut rng, n, 16);
+                let lowered = lowered_to_cx(&circuit, &native).unwrap();
+                assert!(!crate::pauli_network::dense_in_cx(&lowered));
+                assert!(crate::pauli_network::promising(&lowered));
+                let shared = SynthesisCache::new();
+                let without = best_pipeline(
+                    &circuit,
+                    &native,
+                    Relabel::Always,
+                    false,
+                    Last::first(&native),
+                    &shared,
+                )
+                .unwrap();
+                let (out, wires) =
+                    compile_relabelling(circuit.clone(), native.clone(), Relabel::Always).unwrap();
+                assert!(dense_equal_up_to_phase(
+                    &circuit_unitary(&restored(out.clone(), wires), n),
+                    &circuit_unitary(&circuit, n),
+                    1e-7
+                ));
+                let (two, all) = cost(&out);
+                let before = cost(&until_fixed_point(without.0, &native, &shared).unwrap());
+                assert!(
+                    two <= before.0 && all <= before.1,
+                    "{n}: {:?} > {before:?}",
+                    (two, all)
+                );
+                cheaper += usize::from(two < before.0);
+            }
+        }
+        assert!(cheaper >= 4, "fewer two-qubit gates {cheaper} times");
+        // From 7 qubits up, the same kind of circuit is left to the direct
+        // compilation: there the network was kept on 2 of 66 circuits.
+        let wide = clifford_t_layers(&mut rng, 7, 16);
+        let lowered = lowered_to_cx(&wide, &natives(&["rz", "sx", "x", "cx"])).unwrap();
+        assert!(!crate::pauli_network::promising(&lowered));
     }
 
     #[test]

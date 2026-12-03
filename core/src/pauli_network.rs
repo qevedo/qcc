@@ -54,11 +54,50 @@ const MAX_ROTATIONS: usize = 400;
 /// direct compilation on those.
 const CX_PER_ROTATION: usize = 3;
 
-/// Whether the synthesis is worth trying on `instructions`, by their
-/// two-qubit gates per non-Clifford Z rotation.
+/// Circuits acting on up to this many qubits are worth a network whatever
+/// their two-qubit gates per rotation. On so few qubits nearly every Pauli
+/// string is short and the strings overlap, so the network's shared CXs
+/// and its free choice of order pay even where the circuit spends about one
+/// CX per rotation. On a grid of 131 small circuits of 3 to 10 qubits (the
+/// benchmark's QFT, QAOA, Quantum Volume, Heisenberg and adder families,
+/// random Clifford+T layers at depths 20, 40 and 80, and random
+/// Hamiltonians, three seeds each), with the network tried on every one,
+/// all-to-all with CX it was kept on 42 of the 65 of 3 to 6 qubits (2203 →
+/// 1920 CXs: the 3-qubit Heisenberg chain 24 → 10, random Clifford+T 1339 →
+/// 1128) and on 2 of the 66 of 7 to 10 qubits (5578 → 5573). On the 30
+/// held-out circuits of `benchmarks/compilation/small.py` (3 to 6 qubits),
+/// all-to-all with CX, 884 → 834 CXs, none costlier, for 2.6 times the
+/// compile time (102 → 240 ms summed).
+const SMALL: usize = 6;
+
+/// Whether the synthesis is worth trying on `instructions`: by their
+/// two-qubit gates per non-Clifford Z rotation ([`dense_in_cx`]), or on a
+/// circuit acting on up to [`SMALL`] qubits with any such rotation.
 pub fn promising(instructions: &[Instruction]) -> bool {
+    dense_in_cx(instructions) || {
+        let (rotations, _) = rotations_and_two_qubit_gates(instructions);
+        rotations > 0 && rotations <= MAX_ROTATIONS && qubits_used(instructions) <= SMALL
+    }
+}
+
+/// Whether `instructions` spend at least [`CX_PER_ROTATION`] two-qubit
+/// gates per non-Clifford Z rotation (and have from 1 to [`MAX_ROTATIONS`]
+/// of those): circuits of Pauli exponentials, which the network suits at
+/// any size.
+pub fn dense_in_cx(instructions: &[Instruction]) -> bool {
     let (rotations, two_qubit) = rotations_and_two_qubit_gates(instructions);
     rotations > 0 && rotations <= MAX_ROTATIONS && two_qubit >= CX_PER_ROTATION * rotations
+}
+
+/// How many qubits `instructions` act on.
+fn qubits_used(instructions: &[Instruction]) -> usize {
+    let mut used: Vec<usize> = instructions
+        .iter()
+        .flat_map(|i| i.qubits.iter().copied())
+        .collect();
+    used.sort_unstable();
+    used.dedup();
+    used.len()
 }
 
 /// Circuits of up to this many qubits are worth a network on a chip whatever
@@ -79,7 +118,7 @@ const SMALL_ON_CHIP: usize = 10;
 
 /// Whether the synthesis on a chip's pairs is worth trying on
 /// `instructions`, a circuit of `qubits` logical qubits that routing could
-/// not lay out without SWAPs if `needs_swaps`: as [`promising`], or any
+/// not lay out without SWAPs if `needs_swaps`: as [`dense_in_cx`], or any
 /// circuit with a non-Clifford rotation on up to [`SMALL_ON_CHIP`] qubits
 /// that needs SWAPs. Without SWAPs there is no routing to save, and the
 /// network only cost time: the 8-qubit Heisenberg chain, laid out on a path

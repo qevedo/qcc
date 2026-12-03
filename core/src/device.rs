@@ -17,7 +17,7 @@ use crate::passes::{
     on_the_same_pairs, with_and_without_network,
 };
 use crate::pauli_network::{
-    TreeCosts, merge_rotations, placement, promising_on_chip, synthesize_on,
+    TreeCosts, dense_in_cx, merge_rotations, placement, promising_on_chip, synthesize_on,
 };
 use crate::phase_folding::phase_folding;
 use crate::routing::{CouplingGraph, SabreOptions, layout_and_route_and_first, route};
@@ -173,13 +173,39 @@ fn compile_with(
     // non-Clifford rotation that every routing needed SWAPs for
     // (`promising_on_chip`), as routing costs Clifford+T layers more than
     // the network does there.
-    let needs_swaps = routings.iter().all(|(_, r)| r.swaps > 0);
+    //
+    // A logical network that `promising` tried only because the circuit is
+    // small (not `dense_in_cx`) is routed as one more candidate, and its
+    // routings seed a second group of the chip's networks, ranked apart from
+    // the first, which starts from the direct candidate's routings alone as
+    // without it. Mixed into one group, the new layouts could have another
+    // trial ranked first that lost once optimized (a 4-qubit Clifford+T
+    // circuit on the chip with CZ got 55 / 268 gates that way, against
+    // 55 / 252 before); apart, the old candidates all stay. With the first
+    // group alone, the chip kept less than half of what the logical network
+    // gains (the 15 circuits of 3 qubits of the tuning grid, with CX: 187 →
+    // 175 CXs, against 167 with both groups).
     let lowered = on_chip
         .then(|| lowered_to_cx(&instructions, &native))
-        .flatten()
-        .filter(|l| promising_on_chip(l, logical, needs_swaps));
+        .flatten();
+    let seeds = match &lowered {
+        Some(l) if !dense_in_cx(l) => routings.iter().filter(|(i, _)| *i == 0).count(),
+        _ => routings.len(),
+    };
+    let needs_swaps = routings[..seeds].iter().all(|(_, r)| r.swaps > 0);
+    let lowered = lowered.filter(|l| promising_on_chip(l, logical, needs_swaps));
     if let Some(lowered) = lowered {
-        jobs.extend(networks_on_chip(&lowered, logical, &jobs, &graph, options));
+        let mut chip = networks_on_chip(&lowered, logical, &jobs[..seeds], &graph, options);
+        if seeds < jobs.len() {
+            chip.extend(networks_on_chip(
+                &lowered,
+                logical,
+                &jobs[seeds..],
+                &graph,
+                options,
+            ));
+        }
+        jobs.extend(chip);
     }
     // Each routing is then optimized on the chip's qubits on its own thread
     // (the rounds of `until_fixed_point` make that most of the time for CZ),
@@ -557,7 +583,7 @@ mod tests {
     #[test]
     fn small_clifford_t_circuits_get_networks_on_the_chip() {
         // Random layers of CX, H, S and T, as the benchmark's Clifford+T
-        // circuits: about one CX per T, which `promising` turns down, and
+        // circuits: about one CX per T, which `dense_in_cx` turns down, and
         // which routing on the chip costs about three times over.
         let cheaper = networks_on_chip_against_routing(43, |rng, n| {
             let mut circuit = Vec::new();
@@ -581,7 +607,7 @@ mod tests {
                 }
             }
             assert!(promising_on_chip(&circuit, n, true));
-            assert!(!crate::pauli_network::promising(&circuit));
+            assert!(!crate::pauli_network::dense_in_cx(&circuit));
             circuit
         });
         assert!(cheaper >= 4, "{cheaper}");

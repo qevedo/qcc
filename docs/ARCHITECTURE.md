@@ -281,8 +281,11 @@ pair are summed in one pass over the rotations ahead, each in the same
 order as nine passes, so they are the same numbers (since 0.4.10; the
 32-qubit Hamiltonian compiles in a third of the time it took before).
 
-It runs only on circuits with three or more CXs per non-Clifford rotation
-(at most 400 rotations; on a chip also on small circuits, see below), and its result is kept
+It runs only on circuits with three or more CXs per non-Clifford rotation,
+or acting on up to 6 qubits with any such rotation (since 0.4.20: on so few
+qubits the strings are short and overlap, and the shared CXs pay even at
+one CX per rotation), at most 400 rotations (on a chip also on circuits of
+up to 10 qubits, see below), and its result is kept
 only when it needs no more two-qubit gates and no more gates in all than
 the direct compilation. On one Trotter step of random Hamiltonians QCC then
 uses 47.1% fewer CXs than Qiskit's level 3 at 8 qubits, 20.4% at 16 and
@@ -338,7 +341,10 @@ qubits (`core/src/device.rs`):
    whose removal would split them (`clifford_on`, after Winderl et al.,
    arXiv:2309.08972), or as off a device and routed. Of each, the trial
    with fewest CXs and SWAPs after a light cleanup goes through step 4
-   beside the others (`networks_on_chip` in `core/src/device.rs`). The
+   beside the others (`networks_on_chip` in `core/src/device.rs`). When
+   the logical network was tried only because the circuit is small (up to
+   6 qubits, 0.4.20), its routings seed a second group of these trials,
+   ranked apart, so the first group stays as it was without it. The
    16-qubit Hamiltonian on the heavy-hex chip: 1321 → 1078 CNOTs (0.4.15),
    1063 (0.4.16), 1035 (0.4.17). The trials share one table of the
    spanning-tree costs they score (`TreeCosts`), filled as they need it.
