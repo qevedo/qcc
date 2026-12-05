@@ -30,7 +30,7 @@ In priority order. Replace this list at the end of each run.
 2. **Time of the small-circuit networks** (2026-12-01, 2026-12-03,
    2026-12-05). 0.4.21 optimizes repeated trials once (exact): small
    circuits all-to-all CX 0.907×, CZ 0.939×, chip unchanged (1.00× /
-   0.98×). Still 2.4× 0.4.19 all-to-all with CX. Untried: fewer trials
+   0.98×); most of 0.4.20's 2.64× (all-to-all CX) remains. Untried: fewer trials
    below some size, a first trial whose estimate decides whether the rest
    run (both change outputs; judge on `small.py`), or fewer seeds whose
    networks are distinct (on 3 qubits 3–10 of 12 are).
