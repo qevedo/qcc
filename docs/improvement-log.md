@@ -8,6 +8,63 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-05 — Repeated network trials optimized once (0.4.21)
+
+**What.** `core/src/parallel.rs`: `Shared`, results shared between work
+items running side by side (an item whose key repeats one already seen
+takes that key's result, waiting on a `OnceLock` if another thread is
+still computing it), and `map_distinct`, the same for items all known
+up front. `core/src/ir.rs`: `identical`, circuits compared instruction for
+instruction with parameters bit for bit (`==` on `f64` would merge 0.0 and
+−0.0). Used in three places: `through_pauli_network` (`passes.rs`), where
+trials that synthesize the same network share one pipeline;
+`networks_on_chip` (`device.rs`), where trials giving the same networks
+from the same layout share one cleanup and routing; and `compile_with`,
+where equal routed jobs share one optimization on the chip. New tests:
+`identical_circuits_agree_bit_for_bit`,
+`distinct_items_are_computed_once_and_shared_in_order`,
+`shared_results_are_computed_once_per_key`, and
+`repeated_networks_get_the_candidates_of_a_pipeline_each` (candidates
+equal to one pipeline per trial, with repeats present; it fails when the
+key ignores the wires and parameters).
+
+**Why.** Next item 2 of 2026-12-03: the network on small circuits costs
+2.64× all-to-all with CX. A probe found 86 of the 360 network trials of
+`small.py` (all-to-all, CX) repeat an earlier trial's network exactly, and
+349 of 1260 chip networks; the pipeline is nine tenths of a trial's time
+(1.00 of 1.11 s summed over the 360). Skipping the repeats is exact, so it
+could be verified byte for byte today; fewer trials, or a first trial
+deciding, would change outputs.
+
+**Variants.** The first version synthesized every trial, then optimized
+the distinct ones (`map_distinct` in both loops): byte-identical, small
+circuits all-to-all 0.889× (CX) / 0.918× (CZ), but the chip slower: held-out
+1.083× with CX (9.8 → 10.8 s) and 1.043× with CZ, chip benchmark rows
+1.041× / 1.028×, Hamiltonian-16 with CX 1.17×: the barrier between the
+two phases left cores idle behind the slowest syntheses, and the
+Hamiltonians' trials seldom repeat. Shipped: `Shared`, no barrier.
+
+**Measured** (4-vCPU Xeon VM; paired wheels, interleaved, medians of 7
+all-to-all and 3 on the chip, 268 compilations: every benchmark row
+all-to-all and on the chip, `small.py`'s 30 four ways, the 44 held-out
+Hamiltonian and 24 held-out Clifford+T compilations; all outputs byte
+for byte the same). Small circuits: all-to-all CX 0.907× (geo; 262 → 244
+ms summed), CZ 0.939× (500 → 471 ms); chip CX 1.002×, CZ 0.982×.
+Benchmark rows: all-to-all 0.957× (CX) and 1.007× (CZ), chip 1.093× and
+1.033×, held-out chip 1.004× and 1.009×. The chip CX row ratio is noise
+on rows this change does not reach (GHZ-8 0.39 → 0.68 ms); rerun with 15
+repetitions Hamiltonian-8 read 1.016× and GHZ-8 1.086×, and Hamiltonian-16
+with 9 0.993×. `check.py` passes, all tests pass.
+
+**Learned.** A barrier between two parallel phases costs more than the
+work it lets you skip when the work seldom repeats; a memo filled during
+one phase skips the same work without one. Sub-millisecond rows swing
+±30–70% with 3 repetitions on this VM.
+
+**Next.** The network's remaining cost on small circuits (fewer trials
+when tiny, or a cheaper pipeline for networks); windows for larger
+Clifford+T on the chip; a stronger optimizer for 3–6 qubits.
+
 ## 2026-12-03 — The Pauli network for the smallest circuits (0.4.20)
 
 **What.** `core/src/pauli_network.rs`: `promising` now also accepts any

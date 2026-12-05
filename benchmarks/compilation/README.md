@@ -319,6 +319,18 @@ slowest compilation is still a 6-qubit Hamiltonian on the chip with CZ
 for byte the same, in the same time (1.03× all-to-all, 1.00× on the chip,
 geometric means of the paired run).
 
+Since 0.4.21 a trial whose network repeats another trial's exactly is
+optimized once for both (`Shared` in `core/src/parallel.rs`): 86 of the
+360 network trials of these 30 circuits (all-to-all, CX) repeat one, and
+349 of the 1260 chip networks. The outputs are byte for byte the same (all
+268 compilations of the paired run: the benchmark's rows, these 120 and the
+held-out ones). Paired against 0.4.20 (wheels, interleaved, medians of 7,
+3 on the chip), these 30 took 0.907× as long all-to-all with CX in
+geometric mean (262 → 244 ms summed) and 0.939× with CZ (500 → 471 ms),
+but 1.002× on the chip with CX and 0.982× with CZ: there the time is
+mostly the chip networks' synthesis and the rounds, not the repeated work.
+The rest of the network's cost on small circuits remains.
+
 ## Inside Qiskit
 
 With `qevedo-compiler` installed, Qiskit can use QCC as its optimization

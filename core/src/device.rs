@@ -9,7 +9,7 @@
 //! all act on coupled pairs already is not routed again.
 
 use crate::gates::matrix_2q;
-use crate::ir::{Instruction, cost};
+use crate::ir::{Instruction, cost, identical};
 use crate::linalg::{M2, equal_up_to_phase4, kron};
 use crate::lower::{Lowering, SynthesisCache};
 use crate::passes::{
@@ -209,9 +209,16 @@ fn compile_with(
     }
     // Each routing is then optimized on the chip's qubits on its own thread
     // (the rounds of `until_fixed_point` make that most of the time for CZ),
-    // and the cheapest kept: the first on ties, as in a loop.
-    let routed = crate::parallel::map_ordered(jobs.len(), |j| {
-        let job = &jobs[j];
+    // and the cheapest kept: the first on ties, as in a loop. A job equal to
+    // an earlier one (two routings, or a routing and a chip network, can
+    // leave the same circuit from the same layout) is optimized once for
+    // both (`map_distinct`).
+    let same = |a: &DeviceCircuit, b: &DeviceCircuit| {
+        a.initial_layout == b.initial_layout
+            && a.final_layout == b.final_layout
+            && identical(&a.instructions, &b.instructions)
+    };
+    let routed = crate::parallel::map_distinct(&jobs, same, |job| {
         let out = on_physical_qubits(&job.instructions, &native, device, &cache)?;
         Ok::<_, String>(DeviceCircuit {
             instructions: out,
@@ -299,13 +306,22 @@ fn networks_on_chip(
     // One table of spanning-tree costs for every trial: they all score
     // supports of the same chip's qubits.
     let trees = TreeCosts::new(graph);
-    let candidates = crate::parallel::map_ordered(trials.len(), |t| {
-        let (_, layout, (seed, penalty)) = trials[t];
-        let placed: Vec<Instruction> = lowered.iter().map(|i| i.relabel(layout)).collect();
-        let networks = synthesize_on(&placed, graph, seed, penalty, trees.as_ref())?;
+    // A trial that gives the same networks from the same layout as another
+    // is cleaned up and routed once for both (`Shared`): on small circuits
+    // about a quarter of the trials do (349 of 1260 over `small.py`'s 30 on
+    // the chip, with CX).
+    type Trial<'a> = (&'a Vec<usize>, Vec<(Vec<Instruction>, Vec<usize>)>);
+    let same = |(a_layout, a): &Trial, (b_layout, b): &Trial| {
+        a_layout == b_layout
+            && a.len() == b.len()
+            && a.iter()
+                .zip(b)
+                .all(|((a, a_wires), (b, b_wires))| a_wires == b_wires && identical(a, b))
+    };
+    let routed_networks = |layout: &Vec<usize>, networks: &Vec<(Vec<Instruction>, Vec<usize>)>| {
         let mut kinds = Vec::new();
         for (network, wires) in networks {
-            let network = commutative_cancellation(phase_folding(merge_rotations(network)));
+            let network = commutative_cancellation(phase_folding(merge_rotations(network.clone())));
             let Ok(routed) = route(&network, n, graph, &identity, options) else {
                 kinds.push(None);
                 continue;
@@ -322,12 +338,21 @@ fn networks_on_chip(
                 .collect();
             let circuit = DeviceCircuit {
                 instructions: routed.instructions,
-                initial_layout: layout.clone(),
+                initial_layout: layout.to_vec(),
                 final_layout,
             };
             kinds.push(Some((cxs + routed.swap_cost, circuit)));
         }
         Some(kinds)
+    };
+    let shared = crate::parallel::Shared::new();
+    let candidates = crate::parallel::map_ordered(trials.len(), |t| {
+        let (_, layout, (seed, penalty)) = trials[t];
+        let placed: Vec<Instruction> = lowered.iter().map(|i| i.relabel(layout)).collect();
+        let networks = synthesize_on(&placed, graph, seed, penalty, trees.as_ref())?;
+        shared.get((layout, networks), same, |(layout, networks)| {
+            routed_networks(layout, networks)
+        })
     });
     // Of each kind of tail, the first of the cheapest, as in a loop; from
     // SABRE's layouts and from the placements apart, so that the candidates

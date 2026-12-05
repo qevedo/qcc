@@ -27,14 +27,13 @@ In priority order. Replace this list at the end of each run.
    window), and keep it per window only where it beats routing that
    window. The benchmark Clifford+T-16 (733 CNOTs, all-to-all 148) is the
    target.
-2. **Time of the small-circuit networks** (2026-12-01, 2026-12-03). The
-   chip network on QFT-8, QAOA-8 and the adder-8 gains nothing for
-   1.9–3.4× the time (6–36 → 19–99 ms); the logical network on circuits
-   of up to 6 qubits (0.4.20) costs 2.64× all-to-all with CX (102 → 240 ms
-   over `small.py`'s 30; QAOA-6 1.4 → 9.1 ms) and is kept on 11 of 30.
-   Untried: fewer trials below some size (12 trials for a 3-qubit
-   circuit), or a quick first trial whose estimate decides whether the
-   rest run.
+2. **Time of the small-circuit networks** (2026-12-01, 2026-12-03,
+   2026-12-05). 0.4.21 optimizes repeated trials once (exact): small
+   circuits all-to-all CX 0.907×, CZ 0.939×, chip unchanged (1.00× /
+   0.98×). Still 2.4× 0.4.19 all-to-all with CX. Untried: fewer trials
+   below some size, a first trial whose estimate decides whether the rest
+   run (both change outputs; judge on `small.py`), or fewer seeds whose
+   networks are distinct (on 3 qubits 3–10 of 12 are).
 3. **A better optimizer for the smallest circuits** (2026-12-03). At 3–6
    qubits exact or learned methods exist: RL synthesis of Pauli networks
    of up to 6 qubits (arXiv:2503.14448), optimal Clifford synthesis
@@ -74,6 +73,7 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 | Date | Version | Change | Effect |
 |---|---|---|---|
+| 2026-12-05 | 0.4.21 | Repeated work optimized once (`Shared`, `map_distinct` in `parallel.rs`; `identical` in `ir.rs`, bitwise parameters): network trials with the same network share one pipeline (`through_pauli_network`), chip-network trials with the same networks and layout one cleanup and routing (`networks_on_chip`), equal routed jobs one optimization (`compile_with`) | 268 of 268 compilations byte-identical (benchmark rows, `small.py` four ways, 68 held-out). Repeats: 86 of 360 network trials (`small.py` all-to-all CX), 349 of 1260 chip networks. Paired (medians of 7 / 3): small circuits all-to-all CX 0.907× (262 → 244 ms), CZ 0.939×; chip 1.002× / 0.982×; held-out chip 1.004× / 1.009×; chip Hamiltonian-16 CX 0.993× (9 reps) |
 | 2026-12-03 | 0.4.20 | The Pauli network tried on every circuit acting on up to 6 qubits with a non-Clifford rotation (`promising`, `SMALL`, `pauli_network.rs`; the old CX-per-rotation rule is now `dense_in_cx`), kept as before only with no more of either count; on a chip its routings seed a second group of chip networks, ranked apart (`device.rs`), so the old candidates all stay. New `benchmarks/compilation/small.py` (30 held-out circuits of 3–6 qubits, QCC and Qiskit, checked) | `small.py` all-to-all CX 884 / 3176 → 834 / 2983 (Qiskit 1121 / 4397; 11 of 30 cheaper, none costlier; Heisenberg-3 24 / 79 → 10 / 43, QAOA-4 24 → 18, a 4-qubit Clifford+T 36 → 21), CZ 874 / 4311 → 830 / 4121; chip CX 1139 / 3596 → 1126 / 3574, CZ 1132 / 5474 → 1122 / 5429 (one chip row 36 / 116 → 34 / 122). Held-out Clifford+T CX 4645 / 8990 → 4631 / 8963, CZ 4378 → 4372 (only the 6-qubit two changed). All 80 benchmark compilations and the 44 held-out Hamiltonian ones byte-identical, same time (1.03× / 1.00×). Small circuits 1.67× the time (geo, paired; all-to-all CX 2.64×, 102 → 240 ms summed) |
 | 2026-12-01 | 0.4.19 | The chip network tried on small circuits whatever their CXs per rotation (`promising_on_chip`, `pauli_network.rs`; `device.rs`): any circuit of up to 10 logical qubits with a non-Clifford rotation that every routing needed SWAPs for; one more candidate, kept only if cheapest | Chip CX Clifford+T-8 236 / 506 → 198 / 486, adder-8 57 / 148 → 55 / 153; CZ Clifford+T-8 227 / 826 → 199 / 825; chip 2q vs Qiskit 0.877× → 0.865× (CX), 0.857× → 0.850× (CZ). Held-out Clifford+T (new `heldout.py --family clifford_t`, 12 circuits 6–16 q): CX 4929 / 9190 → 4645 / 8990, CZ 4612 / 17991 → 4378 / 17345 (6–10 q: −21% / −18%; 11 of 12 fewer, none more; 12–16 q unchanged). 44 held-out Hamiltonian compilations byte-identical; all other rows identical. Time (paired wheels, medians of 7): Clifford+T-8 32 → 83 ms CX, 97 → 215 ms CZ; QFT-8, QAOA-8, adder-8 1.9–3.4× for nothing (6–36 → 19–99 ms); ≥ 12 q rows, Heisenberg, GHZ unchanged |
 | 2026-11-29 | 0.4.18 | Chip network speed-ups with identical outputs (`pauli_network.rs`): one table of spanning-tree costs for every trial of a compilation, indexed by the support and made in 2 KB chunks as needed (`TreeCosts`, chips up to 20 qubits; each trial had its own hash map: 9 M trees again, 4 lookups per Pauli and pair); the scoring loop reads the nine candidates' occupancies side by side (`occupancies_after`) and picks the table or map once per pair; the chip tail prices rows in the order of a lower bound on their CXs and stops when no row left can win, ties broken in the old (t, row) order (`clifford_on`) | 112 benchmark compilations + 44 held-out byte-identical. Hamiltonian-16 CX 82.9 G → 51.5 G instructions (43.0 G with a whole table); tail pricings 146 458 → 60 394, `pair_from` 9.8 → 3.4 G. Paired (wheels, medians of 9): chip Hamiltonian-8 / -16 CX 286 → 184 ms, 2.50 → 1.16 s; CZ 622 → 577 ms, 4.42 → 2.93 s; held-out CX 14.9 → 8.6 s (0.58× geo), CZ 35.1 → 28.4 s (0.82×); chip rows 0.89× CX, 0.98× CZ; chip Heisenberg 1.04–1.06× (+0.4 ms); all-to-all 0.995× / 0.979× (untouched paths, noise) |
@@ -192,6 +192,10 @@ Tuning grid: 131 circuits of 3–10 qubits (QFT, QAOA, QV, Heisenberg, adder; ra
 - **Chip networks seeded from the direct candidate's routings alone** (never worse, by construction): kept less than half the chip gain (grid 3 q CX 187 → 175 against 167 with both groups; 5 q 786 → 786 against 772; 6 q 1392 against 1372). Shipped: both groups, ranked apart (none worse on the grid or `small.py` in two-qubit gates).
 - **Ruled out while measuring**: odd-size Quantum Volume leaves a qubit idle, which the state check's permutation does not list (IndexError, not a compiler fault); QAOA (3-regular graphs) and the adder do not build at odd sizes. `small.py` uses 4 and 6 qubits for those three.
 
+**Repeated trials (`parallel.rs`, `passes.rs`, `device.rs`, 2026-12-05)**
+- **Two phases with a barrier** (synthesize every trial, then optimize the distinct ones, `map_distinct` in `through_pauli_network` and `networks_on_chip`). Byte-identical; small all-to-all 0.889× (CX) / 0.918× (CZ), but held-out chip 1.083× (CX, 9.8 → 10.8 s) / 1.043× (CZ), chip rows 1.041× / 1.028×, Hamiltonian-16 CX 1.17×: cores idle behind the slowest syntheses, and the Hamiltonians' trials seldom repeat. Shipped `Shared` (a memo filled as trials finish, no barrier). `map_distinct` kept only for the routed jobs, which are all known before any runs.
+- **Ruled out while timing**: sub-millisecond rows this change cannot reach (chip GHZ-8 0.39 → 0.68 ms, all-to-all adder 0.66×) swing ±30–70% at 3 repetitions; rerun affected rows with 9–15 before concluding.
+
 **CZ devices (`passes.rs`, `until_fixed_point`)**
 - **Rounds without the last-pass single-qubit shift, then one final full pass ("mode 2")** (2026-11-03). Hamiltonian-16 4430 gates in 4896 ms against mode 1's 4572 in 4445 ms. But it was worse on Clifford+T-8 (229 vs 227), QAOA-16 (713 vs 704), QAOA-8 (363 vs 360), Hamiltonian-8 (1334 vs 1333) and slightly worse on CX rows. Mode 1 shipped.
 - **Per-CZ H-side orientation** (2026-11-03, Python prototype on device output plus one recompile). Choose which qubit of each CZ takes the H, scored by "neighbouring runs become diagonal" or by √X count. Gates against a plain second pass:
@@ -255,6 +259,8 @@ Tuning grid: 131 circuits of 3–10 qubits (QFT, QAOA, QV, Heisenberg, adder; ra
 
 - **External research, 2026-12-03** (one search, after choosing Next item 2 as a measured weakness). RL synthesis of Pauli networks up to 6 qubits under coupling constraints (IBM, arXiv:2503.14448): a candidate optimizer for the smallest circuits (Next 3), not reproducible here without its trained models. Exact two-qubit Clifford+T T-count synthesis (arXiv:2601.19166): T-count, not CXs. A DATE 2026 paper merging Clifford and Pauli-rotation tableaux into one resynthesis (CX count): not read beyond the abstract; QCC's network already folds both. Not tried.
 
+- **External research, 2026-12-05** (one search, after choosing Next item 2 as a measured weakness). PHOENIX (arXiv:2504.03529, now v5: 36% fewer CNOTs than Paulihedral on heavy-hex) still not compared here; Mori, Hakoshima and Fujii, sequential Pauli-based computation (arXiv:2509.20052, PRX Quantum 2026): T-count, not CXs; Non-Clifford Fusion (arXiv:2510.13573): Pauli strings grouped and synthesized together, close to what the network does; small-angle Clifford+T synthesis (arXiv:2605.31544): fault-tolerant rotation synthesis, outside QCC's gate sets. Not tried.
+
 ## Method lessons
 
 - **Timing on the VM.**
@@ -298,3 +304,4 @@ Tuning grid: 131 circuits of 3–10 qubits (QFT, QAOA, QV, Heisenberg, adder; ra
 - **A grid before a gate** (2026-12-01): one throwaway env var lifting a gate plus `eprintln!` of each candidate's cost (routed ones first, then the new ones) over a size × depth × seed grid (54 circuits, ~10 minutes) showed at once what the win depended on (qubits, not depth), before any rule was written; the held-out seeds were kept apart for judging.
 - **Two venvs and one paired harness, again** (2026-12-03): rebuilt in scratch (`pair.py`: old wheel and new wheel workers, every benchmark row and every `small.py` circuit, hashes plus interleaved medians; about 30 minutes at 9 / 5). Byte-identical benchmark rows are the proof that a size-gated change touches nothing else. A grid run with two compilers side by side on 4 vCPUs gives counts, not times.
 - **Write timing sentences from the data, not from memory** (2026-12-03): a first draft of the README quoted the wrong row as the worst slowdown; compute the extremes and sums with a script over the paired output before writing.
+- **A barrier costs more than the repeats it lets you skip** (2026-12-05): splitting a parallel loop into "make keys, then compute distinct ones" made the chip 4–8% slower where keys seldom repeat; a shared memo (`Shared`, a `OnceLock` per key) skips the same work without idle cores. Check the targets where nothing repeats, not only those where much does.

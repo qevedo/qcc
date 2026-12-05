@@ -31,7 +31,14 @@ the direct and through-CX compilations below, the Pauli networks beside
 them, SABRE's layout trials, and the routing of each logical candidate on a
 chip. The results come back in the order a loop would produce them, and the
 first of the cheapest is kept, so the output does not depend on the
-threads. All the pipelines of one compilation share their two-qubit
+threads. Work items that repeat another exactly (compared instruction for
+instruction, parameters bit for bit, by `identical` in `core/src/ir.rs`)
+are computed once (`Shared`, a memo filled as items finish, and
+`map_distinct` for items known up front): Pauli-network trials
+that give the same network share one pipeline, chip-network trials that
+give the same networks from the same layout share one cleanup and
+routing, and equal routed jobs share one optimization on the chip. Each of
+these results depends on its input alone, so no output changes. All the pipelines of one compilation share their two-qubit
 syntheses (`SynthesisCache` in `core/src/lower.rs`): the rounds below see
 mostly the same blocks again, and on the 16-qubit Hamiltonian on the
 heavy-hex chip with CZ two thirds of the syntheses had been done before.

@@ -410,9 +410,50 @@ pub fn cost(instructions: &[Instruction]) -> (usize, usize) {
     )
 }
 
+/// Whether two circuits are the same instruction for instruction, with
+/// parameters compared bit for bit. `==` on `f64` calls 0.0 and −0.0 equal
+/// and NaN unequal to itself; a pass given the one circuit or the other
+/// could tell 0.0 from −0.0 (in an `atan2`, say), so a result computed for
+/// one circuit stands for the other only when this holds
+/// ([`map_distinct`](crate::parallel::map_distinct)).
+pub fn identical(a: &[Instruction], b: &[Instruction]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            x.name == y.name
+                && x.qubits == y.qubits
+                && x.clbits == y.clbits
+                && x.params.len() == y.params.len()
+                && x.params
+                    .iter()
+                    .zip(y.params.iter())
+                    .all(|(p, q)| p.to_bits() == q.to_bits())
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identical_circuits_agree_bit_for_bit() {
+        let circuit = |angle: f64| {
+            vec![
+                Instruction::gate("h", [0], []),
+                Instruction::gate("rz", [1], [angle]),
+                Instruction::gate("cx", [0, 1], []),
+            ]
+        };
+        assert!(identical(&circuit(0.5), &circuit(0.5)));
+        assert!(identical(&circuit(f64::NAN), &circuit(f64::NAN)));
+        assert!(!identical(&circuit(0.0), &circuit(-0.0)));
+        assert!(!identical(&circuit(0.5), &circuit(0.5)[..2]));
+        let mut turned = circuit(0.5);
+        turned[2].qubits = [1, 0].into();
+        assert!(!identical(&circuit(0.5), &turned));
+        let mut renamed = circuit(0.5);
+        renamed[0].name = Name::from("sx");
+        assert!(!identical(&circuit(0.5), &renamed));
+    }
 
     #[test]
     fn known_names_are_borrowed_and_others_owned() {

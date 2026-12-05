@@ -6,7 +6,7 @@
 use crate::commuting_blocks::{carry_through, gather_blocks};
 use crate::gates::{is_known_gate, matrix_1q, matrix_2q, signature};
 use crate::hashing::FastMap;
-use crate::ir::{Instruction, NON_GATES, cost};
+use crate::ir::{Instruction, NON_GATES, cost, identical};
 use crate::linalg::{M2, M4, kron};
 use crate::lower::{Lowering, SynthesisCache};
 use crate::one_qubit::{Basis1q, count_1q, remainder, synthesize_1q};
@@ -1044,6 +1044,12 @@ fn paying_network(networks: Vec<Candidate>, candidates: &[Candidate]) -> Option<
 /// as a Pauli network (`pauli_network.rs`) once for each of
 /// [`network_trials`], each then through the [`pipeline`]: the results of
 /// the trials that give a network, in the order of the trials.
+///
+/// Many trials give the same network as another (on small circuits the
+/// seeds' noise often breaks no tie differently), and the pipeline, nine
+/// tenths of a trial's time, then runs once for all of them
+/// ([`Shared`](crate::parallel::Shared)): its result depends on the network
+/// alone, so every trial's candidate is what it was with a pipeline each.
 fn through_pauli_network(
     lowered: &[Instruction],
     native: &[String],
@@ -1051,15 +1057,20 @@ fn through_pauli_network(
     last: Last,
     cache: &SynthesisCache,
 ) -> Vec<Candidate> {
+    let same =
+        |(a, a_wires): &Candidate, (b, b_wires): &Candidate| a_wires == b_wires && identical(a, b);
+    let shared = crate::parallel::Shared::new();
     let trial = |(seed, local_penalty): (u64, f64)| -> Option<Candidate> {
-        let (network, first) =
+        let network =
             crate::pauli_network::synthesize_seeded(lowered, permute, seed, local_penalty)?;
-        let (out, second) = pipeline(&network, native, permute, last, cache).ok()?;
-        let wires = first
-            .iter()
-            .map(|&w| second.get(w).copied().unwrap_or(w))
-            .collect();
-        Some((out, wires))
+        shared.get(network, same, |(network, first)| {
+            let (out, second) = pipeline(network, native, permute, last, cache).ok()?;
+            let wires = first
+                .iter()
+                .map(|&w| second.get(w).copied().unwrap_or(w))
+                .collect();
+            Some((out, wires))
+        })
     };
     let results: Vec<Option<Candidate>> = if cfg!(target_arch = "wasm32") {
         network_trials().map(trial).collect()
@@ -1067,7 +1078,10 @@ fn through_pauli_network(
         // Trials are independent: one thread each.
         std::thread::scope(|scope| {
             let handles: Vec<_> = network_trials()
-                .map(|t| scope.spawn(move || trial(t)))
+                .map(|t| {
+                    let trial = &trial;
+                    scope.spawn(move || trial(t))
+                })
                 .collect();
             handles
                 .into_iter()
@@ -1633,6 +1647,54 @@ mod tests {
             .into_iter()
             .min_by_key(|(out, _)| cost(out))
             .unwrap()
+    }
+
+    #[test]
+    fn repeated_networks_get_the_candidates_of_a_pipeline_each() {
+        // Small circuits, where trials often repeat a network: the
+        // candidates must be those of one pipeline per trial, in order.
+        let mut rng = Rng::new(47);
+        let shared = SynthesisCache::new();
+        let (mut trials, mut distinct) = (0, 0);
+        for native in [
+            natives(&["rz", "sx", "x", "cx"]),
+            natives(&["rz", "sx", "x", "cz"]),
+        ] {
+            for round in 0..6 {
+                let circuit = if round % 2 == 0 {
+                    pauli_exponentials(&mut rng, 3, 4)
+                } else {
+                    random_circuit(&mut rng, 3, 20)
+                };
+                let lowered = lowered_to_cx(&circuit, &native).unwrap();
+                let mut networks: Vec<(Vec<Instruction>, Vec<usize>)> = Vec::new();
+                let mut expected = Vec::new();
+                for (seed, penalty) in network_trials() {
+                    let Some((network, first)) =
+                        crate::pauli_network::synthesize_seeded(&lowered, true, seed, penalty)
+                    else {
+                        continue;
+                    };
+                    let (out, second) =
+                        pipeline(&network, &native, true, Last::No, &fresh()).unwrap();
+                    let wires = first.iter().map(|&w| second.get(w).copied().unwrap_or(w));
+                    expected.push((out, wires.collect::<Vec<usize>>()));
+                    trials += 1;
+                    if !networks
+                        .iter()
+                        .any(|(n, f)| *f == first && identical(n, &network))
+                    {
+                        distinct += 1;
+                    }
+                    networks.push((network, first));
+                }
+                let got = through_pauli_network(&lowered, &native, true, Last::No, &shared);
+                assert_eq!(got, expected);
+            }
+        }
+        // Not vacuous: some trials repeated a network, and some did not.
+        assert!(distinct < trials, "{distinct} distinct of {trials}");
+        assert!(distinct > 12, "{distinct} distinct of {trials}");
     }
 
     #[test]
