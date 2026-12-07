@@ -355,14 +355,28 @@ qubits (`core/src/device.rs`):
    16-qubit Hamiltonian on the heavy-hex chip: 1321 → 1078 CNOTs (0.4.15),
    1063 (0.4.16), 1035 (0.4.17). The trials share one table of the
    spanning-tree costs they score (`TreeCosts`), filled as they need it.
+6. For any circuit with a non-Clifford rotation that every routing of
+   step 3 needed SWAPs for, windowed candidates (0.4.22,
+   `windowed_on_chip` in `core/src/device.rs`): the logically optimized
+   circuit is cut into windows of 32, 48, 64 or 96 two-qubit gates, and
+   from each initial layout of step 3 each window in turn is either routed
+   by SABRE from where the last window left the qubits (the best of 16
+   tie-breakings, looking ahead at the next window's gates) or
+   synthesized as a Pauli network on the chip as in step 5, from that
+   same placement, whichever needs fewer CXs and SWAPs after a light
+   cleanup; a network's free final placement becomes the next window's
+   layout. A window's rotations are conjugated only by its own Cliffords,
+   so they stay short where those of the whole circuit spread over the
+   chip from about 12 qubits up. The two windowed candidates with the
+   lowest estimates go through step 4 beside the others.
 
 The result is a circuit on a register `q` of the device's qubits;
 `Circuit.initial_layout` and `Circuit.output_permutation` say on which
 physical qubit each logical qubit starts and ends. A circuit whose two-qubit
 gates already act on coupled pairs keeps its layout. On a 19-qubit
-heavy-hex chip (`benchmarks/compilation/device.py`) this uses 13–15% fewer
-two-qubit gates than Qiskit's level 3 (0.865× with CX, 0.850× with CZ), and
-20–21% fewer gates in all.
+heavy-hex chip (`benchmarks/compilation/device.py`) this uses 15–17% fewer
+two-qubit gates than Qiskit's level 3 (0.845× with CX, 0.827× with CZ), and
+21% fewer gates in all (0.786×, 0.790×).
 
 Still to come: technology-specific constraints from `DeviceSpec.gate_rules`,
 and error rates in the layout.

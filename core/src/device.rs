@@ -17,10 +17,11 @@ use crate::passes::{
     on_the_same_pairs, with_and_without_network,
 };
 use crate::pauli_network::{
-    TreeCosts, dense_in_cx, merge_rotations, placement, promising_on_chip, synthesize_on,
+    TreeCosts, dense_in_cx, merge_rotations, non_clifford_rotations, placement, promising_on_chip,
+    synthesize_on,
 };
 use crate::phase_folding::phase_folding;
-use crate::routing::{CouplingGraph, SabreOptions, layout_and_route_and_first, route};
+use crate::routing::{CouplingGraph, SabreOptions, layout_and_route_and_first, route, route_ahead};
 use crate::two_qubit::kak;
 use std::collections::HashSet;
 
@@ -80,17 +81,33 @@ pub fn compile_for_device(
     device: &Device,
     options: &SabreOptions,
 ) -> Result<DeviceCircuit, String> {
-    compile_with(instructions, native, device, options, true)
+    compile_with(instructions, native, device, options, &Chip::USUAL)
 }
 
-/// [`compile_for_device`], with or without the Pauli networks synthesized
-/// on the chip (`on_chip`; the tests compare the two).
+/// What [`compile_with`] synthesizes on the chip's own pairs besides routing
+/// (the tests compare compilations with and without each).
+struct Chip<'w> {
+    /// The Pauli networks of the whole circuit (`networks_on_chip`).
+    networks: bool,
+    /// The widths of the windows of [`windowed_on_chip`], none if empty.
+    windows: &'w [usize],
+}
+
+impl Chip<'static> {
+    const USUAL: Chip<'static> = Chip {
+        networks: true,
+        windows: &WINDOW_WIDTHS,
+    };
+}
+
+/// [`compile_for_device`], with or without what is synthesized on the chip
+/// (`chip`).
 fn compile_with(
     instructions: Vec<Instruction>,
     native: impl IntoIterator<Item = String>,
     device: &Device,
     options: &SabreOptions,
-    on_chip: bool,
+    chip: &Chip,
 ) -> Result<DeviceCircuit, String> {
     let native: Vec<String> = native.into_iter().collect();
     let graph = CouplingGraph::new(device.qubits, device.edges)?;
@@ -185,7 +202,8 @@ fn compile_with(
     // group alone, the chip kept less than half of what the logical network
     // gains (the 15 circuits of 3 qubits of the tuning grid, with CX: 187 →
     // 175 CXs, against 167 with both groups).
-    let lowered = on_chip
+    let lowered = chip
+        .networks
         .then(|| lowered_to_cx(&instructions, &native))
         .flatten();
     let seeds = match &lowered {
@@ -194,10 +212,12 @@ fn compile_with(
     };
     let needs_swaps = routings[..seeds].iter().all(|(_, r)| r.swaps > 0);
     let lowered = lowered.filter(|l| promising_on_chip(l, logical, needs_swaps));
+    let direct = routings.iter().filter(|(i, _)| *i == 0).count();
+    let mut on_chip = Vec::new();
     if let Some(lowered) = lowered {
-        let mut chip = networks_on_chip(&lowered, logical, &jobs[..seeds], &graph, options);
+        on_chip = networks_on_chip(&lowered, logical, &jobs[..seeds], &graph, options);
         if seeds < jobs.len() {
-            chip.extend(networks_on_chip(
+            on_chip.extend(networks_on_chip(
                 &lowered,
                 logical,
                 &jobs[seeds..],
@@ -205,8 +225,35 @@ fn compile_with(
                 options,
             ));
         }
-        jobs.extend(chip);
     }
+    // The direct candidate is also cut into windows of a few dozen
+    // two-qubit gates, each routed or synthesized as a network on the chip
+    // from where the last one left the qubits (`windowed_on_chip`), where
+    // every routing of it needed SWAPs and it has a non-Clifford rotation.
+    // The networks of the whole circuit above lose from about 12 qubits up;
+    // a window's rotations stay short and its Clifford small.
+    if !chip.windows.is_empty() && routings[..direct].iter().all(|(_, r)| r.swaps > 0) {
+        let (circuit, moved) = &logical_candidates[0];
+        let lowered = lowered_to_cx(circuit, &native).filter(|l| non_clifford_rotations(l) > 0);
+        if let Some(lowered) = lowered {
+            let mut layouts: Vec<Vec<usize>> = Vec::new();
+            for job in &jobs[..direct] {
+                if !layouts.contains(&job.initial_layout) {
+                    layouts.push(job.initial_layout.clone());
+                }
+            }
+            on_chip.extend(windowed_on_chip(
+                &lowered,
+                moved,
+                logical,
+                &layouts,
+                chip.windows,
+                &graph,
+                options,
+            ));
+        }
+    }
+    jobs.extend(on_chip);
     // Each routing is then optimized on the chip's qubits on its own thread
     // (the rounds of `until_fixed_point` make that most of the time for CZ),
     // and the cheapest kept: the first on ties, as in a loop. A job equal to
@@ -293,8 +340,6 @@ fn networks_on_chip(
             layouts.push(layout);
         }
     }
-    let n = graph.qubits();
-    let identity: Vec<usize> = (0..n).collect();
     let trials: Vec<(usize, &Vec<usize>, (u64, f64))> = layouts
         .iter()
         .enumerate()
@@ -321,27 +366,21 @@ fn networks_on_chip(
     let routed_networks = |layout: &Vec<usize>, networks: &Vec<(Vec<Instruction>, Vec<usize>)>| {
         let mut kinds = Vec::new();
         for (network, wires) in networks {
-            let network = commutative_cancellation(phase_folding(merge_rotations(network.clone())));
-            let Ok(routed) = route(&network, n, graph, &identity, options) else {
+            let Some((estimate, instructions, ends)) =
+                cleaned_and_routed(network.clone(), wires, graph, options)
+            else {
                 kinds.push(None);
                 continue;
             };
-            let cxs = routed
-                .instructions
-                .iter()
-                .filter(|i| i.name == "cx")
-                .count();
-            // Logical qubit q starts on layout[q], the network leaves that
-            // state on wires[layout[q]], and routing moves it from there.
-            let final_layout = (0..logical)
-                .map(|q| routed.final_layout[wires[layout[q]]])
-                .collect();
+            // Logical qubit q starts on layout[q], and the network and its
+            // routing leave that state on ends[layout[q]].
+            let final_layout = (0..logical).map(|q| ends[layout[q]]).collect();
             let circuit = DeviceCircuit {
-                instructions: routed.instructions,
+                instructions,
                 initial_layout: layout.to_vec(),
                 final_layout,
             };
-            kinds.push(Some((cxs + routed.swap_cost, circuit)));
+            kinds.push(Some((estimate, circuit)));
         }
         Some(kinds)
     };
@@ -376,6 +415,242 @@ fn networks_on_chip(
         .flatten()
         .map(|(_, circuit)| circuit)
         .collect()
+}
+
+/// A network of `synthesize_on` (on all of `graph`'s qubits) after a light
+/// cleanup, routed where its CXs are not on coupled pairs (its second
+/// ending), as `networks_on_chip` ranks it: the CXs and what its SWAPs cost,
+/// the routed circuit, and `ends[p]`, where the state of physical qubit `p`
+/// before the network is after it.
+fn cleaned_and_routed(
+    network: Vec<Instruction>,
+    wires: &[usize],
+    graph: &CouplingGraph,
+    options: &SabreOptions,
+) -> Option<(usize, Vec<Instruction>, Vec<usize>)> {
+    let n = graph.qubits();
+    let identity: Vec<usize> = (0..n).collect();
+    let network = commutative_cancellation(phase_folding(merge_rotations(network)));
+    let routed = route(&network, n, graph, &identity, options).ok()?;
+    let cxs = routed
+        .instructions
+        .iter()
+        .filter(|i| i.name == "cx")
+        .count();
+    let ends = (0..n).map(|p| routed.final_layout[wires[p]]).collect();
+    Some((cxs + routed.swap_cost, routed.instructions, ends))
+}
+
+/// The widths of [`windowed_on_chip`]'s windows, in two-qubit gates: one
+/// windowed candidate for each width and each initial layout.
+///
+/// No one width is best. On the benchmark chip with CX, windows of 32 took
+/// the 16-qubit adder from 146 CNOTs to 133 and the 8-qubit Clifford+T
+/// circuit from 198 to 175; windows of 64 the 16-qubit Hamiltonian from 1035
+/// to 1006; windows of 96 the 16-qubit Clifford+T circuit from 733 to 731.
+/// See `docs/improvement-log.md` (2026-12-07) for the tuning.
+pub const WINDOW_WIDTHS: [usize; 4] = [32, 48, 64, 96];
+
+/// Routings of each window from the same layout, with different
+/// tie-breaking, of which the cheapest is compared with the window's
+/// networks. With one, routing a circuit window by window cost 5–10% more
+/// CNOTs than routing it whole (a window's routing cannot choose its
+/// layout, and the window's networks won mostly by beating that); sixteen,
+/// as `routing_options` routes each layout, made up most of it.
+const WINDOW_ROUTINGS: usize = 16;
+
+/// Two-qubit gates of the windows after the one being routed that SABRE
+/// looks ahead at (`route_ahead`), as its extended set holds.
+const WINDOW_LOOKAHEAD: usize = 20;
+
+/// The windowed candidates, cheapest by their windows' estimates first,
+/// that are optimized like the routed ones. With every candidate optimized
+/// (8 on the benchmark chip) instead of 2, one row got 2 CNOTs fewer (the
+/// 8-qubit QFT, 80 → 78); with 1, one of 9 tuning circuits got 5 more.
+const WINDOWED_OPTIMIZED: usize = 2;
+
+/// `circuit` (lowered to CX, on logical qubits, its state of qubit `q` left
+/// on wire `moved[q]` as the direct candidate's) cut into windows of a few
+/// dozen two-qubit gates, each window either routed by SABRE from where the
+/// last one left the qubits or synthesized again as a Pauli network on the
+/// chip's pairs from there (`synthesize_on`), whichever needs fewer CXs and
+/// SWAPs once cleaned up, as `networks_on_chip` ranks its trials.
+///
+/// A Pauli network of the whole circuit pays on a chip for small circuits:
+/// it never routes, and the CXs that set up its rotations are shared. From
+/// about 12 qubits up it loses (on 27 random Clifford+T circuits of 12 to
+/// 16 qubits, 25 needed more CXs than the routed circuit): conjugated by
+/// every Clifford before them, the rotations' Pauli strings, and the
+/// Clifford left at the end, spread over the chip. A window's rotations are
+/// conjugated only by the window's own Cliffords, and what it leaves at the
+/// end is a Clifford of a few dozen CXs, synthesized on the chip's pairs
+/// with its final placement free (`clifford_on`), which then becomes the
+/// next window's layout.
+///
+/// One candidate for each width of `widths` and each of `layouts` (SABRE's
+/// initial layouts of the direct candidate); the [`WINDOWED_OPTIMIZED`]
+/// cheapest by the sum of their windows' estimates are returned.
+fn windowed_on_chip(
+    circuit: &[Instruction],
+    moved: &[usize],
+    logical: usize,
+    layouts: &[Vec<usize>],
+    widths: &[usize],
+    graph: &CouplingGraph,
+    options: &SabreOptions,
+) -> Vec<DeviceCircuit> {
+    let trees = TreeCosts::new(graph);
+    let candidates: Vec<(usize, &Vec<usize>)> = widths
+        .iter()
+        .flat_map(|&width| layouts.iter().map(move |layout| (width, layout)))
+        .collect();
+    let windowed = crate::parallel::map_ordered(candidates.len(), |c| {
+        let (width, layout) = candidates[c];
+        let windows = windows(circuit, width);
+        windowed(&windows, logical, layout, graph, options, trees.as_ref())
+    });
+    let mut ranked: Vec<(usize, DeviceCircuit)> = candidates
+        .iter()
+        .zip(windowed)
+        .filter_map(|(&(_, layout), windowed)| {
+            let (estimate, instructions, ends) = windowed?;
+            let final_layout = (0..logical)
+                .map(|q| ends[moved.get(q).copied().unwrap_or(q)])
+                .collect();
+            let circuit = DeviceCircuit {
+                instructions,
+                initial_layout: layout.clone(),
+                final_layout,
+            };
+            Some((estimate, circuit))
+        })
+        .collect();
+    // Stable: the first of equal estimates, as in a loop.
+    ranked.sort_by_key(|(estimate, _)| *estimate);
+    ranked
+        .into_iter()
+        .take(WINDOWED_OPTIMIZED)
+        .map(|(_, circuit)| circuit)
+        .collect()
+}
+
+/// `circuit` cut before every `width`-th two-qubit gate after the first
+/// (each window has `width` two-qubit gates, the last one up to `width`).
+fn windows(circuit: &[Instruction], width: usize) -> Vec<&[Instruction]> {
+    let mut windows = Vec::new();
+    let (mut start, mut two_qubit) = (0, 0);
+    for (i, inst) in circuit.iter().enumerate() {
+        if inst.qubits.len() == 2 {
+            if two_qubit == width {
+                windows.push(&circuit[start..i]);
+                (start, two_qubit) = (i, 0);
+            }
+            two_qubit += 1;
+        }
+    }
+    windows.push(&circuit[start..]);
+    windows
+}
+
+/// One candidate of [`windowed_on_chip`]: the windows in turn from
+/// `layout`, each routed or synthesized on the chip, whichever its estimate
+/// prefers (routing on ties). Returns the sum of the windows' estimates,
+/// the circuit on physical qubits, and where each logical qubit's state
+/// ends; None if a window could not be routed.
+fn windowed(
+    windows: &[&[Instruction]],
+    logical: usize,
+    layout: &[usize],
+    graph: &CouplingGraph,
+    options: &SabreOptions,
+    trees: Option<&TreeCosts>,
+) -> Option<(usize, Vec<Instruction>, Vec<usize>)> {
+    // `at[q]`: the physical qubit holding logical qubit q's state.
+    let mut at = layout.to_vec();
+    let mut out = Vec::new();
+    let mut estimate = 0;
+    for (k, window) in windows.iter().enumerate() {
+        let ahead: Vec<(usize, usize)> = windows[k + 1..]
+            .iter()
+            .flat_map(|w| w.iter())
+            .filter(|i| i.qubits.len() == 2)
+            .take(WINDOW_LOOKAHEAD)
+            .map(|i| (i.qubits[0], i.qubits[1]))
+            .collect();
+        let mut best = routed_window(window, logical, &at, &ahead, graph, options)?;
+        if let Some(network) = window_network(window, &at, graph, options, trees) {
+            if network.0 < best.0 {
+                best = network;
+            }
+        }
+        let (cxs, instructions, ends) = best;
+        estimate += cxs;
+        out.extend(instructions);
+        at = ends;
+    }
+    Some((estimate, out, at))
+}
+
+/// The cheapest of [`WINDOW_ROUTINGS`] routings of `window` from `at`
+/// (`route_ahead`, seeds apart), by its CXs and what its SWAPs cost, with
+/// where each logical qubit ends.
+fn routed_window(
+    window: &[Instruction],
+    logical: usize,
+    at: &[usize],
+    ahead: &[(usize, usize)],
+    graph: &CouplingGraph,
+    options: &SabreOptions,
+) -> Option<(usize, Vec<Instruction>, Vec<usize>)> {
+    let mut best: Option<(usize, Vec<Instruction>, Vec<usize>)> = None;
+    for k in 0..WINDOW_ROUTINGS as u64 {
+        let options = SabreOptions {
+            seed: options.seed.wrapping_add(k),
+            ..*options
+        };
+        let routed = route_ahead(window, logical, graph, at, ahead, &options).ok()?;
+        let cxs = routed
+            .instructions
+            .iter()
+            .filter(|i| i.name == "cx")
+            .count();
+        let estimate = cxs + routed.swap_cost;
+        if best.as_ref().is_none_or(|(b, _, _)| estimate < *b) {
+            best = Some((estimate, routed.instructions, routed.final_layout));
+        }
+    }
+    best
+}
+
+/// The cheapest network of `window` placed by `at` over the pipeline's
+/// trials (`network_trials`) and both endings of `synthesize_on`, ranked as
+/// `networks_on_chip` ranks them, with where each logical qubit ends.
+fn window_network(
+    window: &[Instruction],
+    at: &[usize],
+    graph: &CouplingGraph,
+    options: &SabreOptions,
+    trees: Option<&TreeCosts>,
+) -> Option<(usize, Vec<Instruction>, Vec<usize>)> {
+    let placed: Vec<Instruction> = window.iter().map(|i| i.relabel(at)).collect();
+    let mut best: Option<(usize, Vec<Instruction>, Vec<usize>)> = None;
+    for (seed, penalty) in network_trials() {
+        let Some(networks) = synthesize_on(&placed, graph, seed, penalty, trees) else {
+            continue;
+        };
+        for (network, wires) in networks {
+            let Some((estimate, instructions, ends)) =
+                cleaned_and_routed(network, &wires, graph, options)
+            else {
+                continue;
+            };
+            if best.as_ref().is_none_or(|(b, _, _)| estimate < *b) {
+                let ends = at.iter().map(|&p| ends[p]).collect();
+                best = Some((estimate, instructions, ends));
+            }
+        }
+    }
+    best
 }
 
 /// The pipeline on physical qubits: no relabelling, every pass keeps the
@@ -599,7 +874,7 @@ mod tests {
     fn networks_on_the_chip_are_never_worse_and_keep_the_circuit() {
         // Pauli exponentials on random qubits are the kind of circuit the
         // chip's own networks are for: most get fewer two-qubit gates.
-        let cheaper = networks_on_chip_against_routing(41, |rng, n| {
+        let cheaper = networks_on_chip_against_routing(41, &WHOLE, &ROUTED, |rng, n| {
             crate::testing::pauli_exponentials(rng, n, 3 * n)
         });
         assert!(cheaper >= 4, "{cheaper}");
@@ -610,9 +885,71 @@ mod tests {
         // Random layers of CX, H, S and T, as the benchmark's Clifford+T
         // circuits: about one CX per T, which `dense_in_cx` turns down, and
         // which routing on the chip costs about three times over.
-        let cheaper = networks_on_chip_against_routing(43, |rng, n| {
+        let cheaper = networks_on_chip_against_routing(43, &WHOLE, &ROUTED, |rng, n| {
+            let circuit = clifford_t_layers(rng, n, 12);
+            assert!(promising_on_chip(&circuit, n, true));
+            assert!(!crate::pauli_network::dense_in_cx(&circuit));
+            circuit
+        });
+        assert!(cheaper >= 4, "{cheaper}");
+    }
+
+    /// Only the networks of whole circuits on the chip.
+    const WHOLE: Chip = Chip {
+        networks: true,
+        windows: &[],
+    };
+
+    /// Nothing synthesized on the chip: routing alone.
+    const ROUTED: Chip = Chip {
+        networks: false,
+        windows: &[],
+    };
+
+    #[test]
+    fn windowed_circuits_are_never_worse_and_keep_the_circuit() {
+        // Deeper Clifford+T layers in windows of a few CXs, so that each
+        // circuit has several windows on the small chip of the tests, and
+        // windows routed and synthesized follow each other. On so few
+        // qubits the network of the whole circuit is the one to beat, and
+        // usually wins; the windows are compared with routing alone here.
+        let windowed = Chip {
+            networks: false,
+            windows: &[6, 10],
+        };
+        let cheaper = networks_on_chip_against_routing(47, &windowed, &ROUTED, |rng, n| {
+            clifford_t_layers(rng, n, 24)
+        });
+        assert!(cheaper >= 4, "{cheaper}");
+    }
+
+    #[test]
+    fn windows_hold_the_circuit_in_order() {
+        let mut rng = Rng::new(53);
+        let circuit = clifford_t_layers(&mut rng, 7, 20);
+        let two_qubit = |w: &[Instruction]| w.iter().filter(|i| i.qubits.len() == 2).count();
+        for width in [1, 3, 8, 1000] {
+            let windows = windows(&circuit, width);
+            assert_eq!(windows.concat(), circuit);
+            assert!(windows.iter().all(|w| two_qubit(w) <= width));
+            // Every window but the last is full, and each starts with its
+            // first two-qubit gate (the single-qubit gates before it belong
+            // to the window before).
+            for w in &windows[..windows.len() - 1] {
+                assert_eq!(two_qubit(w), width);
+            }
+            for w in &windows[1..] {
+                assert_eq!(w[0].qubits.len(), 2);
+            }
+        }
+    }
+
+    /// `layers` random layers of CX, H, S and T on `n` qubits, as the
+    /// benchmark's Clifford+T circuits.
+    fn clifford_t_layers(rng: &mut Rng, n: usize, layers: usize) -> Vec<Instruction> {
+        {
             let mut circuit = Vec::new();
-            for _ in 0..12 {
+            for _ in 0..layers {
                 let mut order: Vec<usize> = (0..n).collect();
                 for i in (1..n).rev() {
                     order.swap(i, rng.below(i + 1));
@@ -631,20 +968,19 @@ mod tests {
                     }
                 }
             }
-            assert!(promising_on_chip(&circuit, n, true));
-            assert!(!crate::pauli_network::dense_in_cx(&circuit));
             circuit
-        });
-        assert!(cheaper >= 4, "{cheaper}");
+        }
     }
 
     /// Compiles eight circuits of `circuits` (6–8 qubits, CX and CZ) onto a
-    /// heavy-hex cell with and without the chip's own networks, checks that
-    /// the networks are never worse and that every output is on the chip's
-    /// pairs and equals its input, and returns how many got fewer two-qubit
-    /// gates with them.
+    /// heavy-hex cell `with` and `without` some of what is synthesized on the
+    /// chip, checks that `with` is never worse and that every output is on
+    /// the chip's pairs and equals its input, and returns how many got fewer
+    /// two-qubit gates `with`.
     fn networks_on_chip_against_routing(
         seed: u64,
+        with: &Chip,
+        without: &Chip,
         circuits: impl Fn(&mut Rng, usize) -> Vec<Instruction>,
     ) -> usize {
         // A heavy-hex cell (a ring of 6) with two tails: degree 3 at most.
@@ -674,11 +1010,10 @@ mod tests {
             for k in 0..4 {
                 let n = 6 + k % 3;
                 let circuit = circuits(&mut rng, n);
-                let compile = |on_chip| {
-                    compile_with(circuit.clone(), native.clone(), &device, &options, on_chip)
-                        .unwrap()
+                let compile = |chip: &Chip| {
+                    compile_with(circuit.clone(), native.clone(), &device, &options, chip).unwrap()
                 };
-                let (with, without) = (compile(true), compile(false));
+                let (with, without) = (compile(with), compile(without));
                 let (w, wo) = (cost(&with.instructions), cost(&without.instructions));
                 assert!(w <= wo, "{w:?} > {wo:?}");
                 cheaper += usize::from(w.0 < wo.0);

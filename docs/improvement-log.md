@@ -8,6 +8,94 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-07 — Windows on a chip: routed or synthesized, window by window (0.4.22)
+
+**What.** `core/src/device.rs`: `windowed_on_chip`, one more group of
+candidates in device compilation. The direct candidate (lowered to CX) is
+cut into windows of 32, 48, 64 or 96 two-qubit gates (`windows`). From each
+of SABRE's initial layouts of the direct candidate, each window in turn is
+routed (`routed_window`: the best of 16 `route_ahead` routings, seeds apart,
+looking ahead at 20 gates of the next windows) or synthesized as a Pauli
+network on the chip from the same placement (`window_network`: the
+pipeline's 12 `network_trials` of `synthesize_on`, both endings, cleaned up
+and routed as `networks_on_chip` ranks them; the shared part is now
+`cleaned_and_routed`), whichever estimate is lower (routing on ties); the
+network's final placement is the next window's layout (`windowed`). Of the
+8 candidates (4 widths × 2 layouts on the benchmark chip), the 2 with the
+lowest summed estimates are optimized beside the routed ones, and the
+cheapest of all kept, as before. Tried on any circuit with a non-Clifford
+rotation whose direct routings all needed SWAPs. `compile_with` takes a
+`Chip` (whole networks on or off, window widths) instead of a bool;
+`pauli_network.rs` exposes `non_clifford_rotations`. New tests:
+`windowed_circuits_are_never_worse_and_keep_the_circuit` (windows against
+routing alone on the 8-qubit test cell, 8 circuits CX and CZ, unitary and
+coupling checks; 5 of 8 cheaper; it fails when a network window's final
+placement is not carried to the next window) and
+`windows_hold_the_circuit_in_order`.
+
+**Why.** Next item 1 since 2026-12-01: the chip network of a whole
+Clifford+T circuit lost from 12 qubits up (25 of 27 tuning circuits), as
+each rotation's Pauli string, conjugated by every Clifford before it, and
+the final Clifford spread over the chip; the benchmark Clifford+T-16 was
+733 CNOTs on the chip against 148 all-to-all. A window's rotations are
+conjugated only by its own Cliffords and its Clifford is small. It could
+be verified end to end today (state checks, never worse by construction),
+where the other candidates (small-circuit time, a 3–6 qubit optimizer)
+were smaller or needed models we do not have. Related work found in this
+run's search: IBM's RL resynthesis of Pauli-network sub-blocks after
+routing (arXiv:2503.14448).
+
+**How it was tuned.** A throwaway env var in `compile_with` added
+windowed candidates and printed the best old and new optimized two-qubit
+counts on 9 random Clifford+T circuits (12, 14, 16 qubits, seeds
+9000 + 100n + 1..3; old total 5200). One width with one routing per
+routed window won at 12–14 qubits and lost at 16 (w64: 400 422 421 /
+603 560 645 / 740 724 767); routed windows alone lost 5–10% to SABRE's
+whole routing, the gap 16 tie-breakings mostly closed; networks alone
+lost at 16 qubits; Hamiltonians lost to the whole-circuit network at
+every width on the grid (but the benchmark Hamiltonian-16 won). No width
+was best everywhere, so all four run; optimizing the 2 best estimates
+lost only QFT-8 78 → 80 against optimizing all 8. Cheaper searches
+(8 routings, 6 trials, 1 layout) each lost a benchmark row. All numbers
+are in `experiments.md` (Didn't work, "Windows on a chip").
+
+**Measured** (4-vCPU Xeon VM, complete runs of `device.py`, `heldout.py`
+both families and `small.py --target chip`, CX and CZ, old wheel against
+new; every output checked). Chip geometric means over Qiskit's level 3:
+two-qubit gates 0.865× → 0.845× with CX, 0.850× → 0.827× with CZ; all
+gates 0.788× → 0.786×, 0.803× → 0.790×. With CX: Clifford+T 198 / 486 →
+175 / 457 (8 q), 733 / 1206 → 693 / 1242 (16 q); adder-16 146 / 395 →
+133 / 348; Hamiltonian-16 1035 / 1957 → 1006 / 1959; QAOA 92 / 205 →
+86 / 233, 179 / 401 → 178 / 397. With CZ: adder 54 / 230 → 52 / 233,
+149 / 612 → 119 / 530; Clifford+T 199 / 825 → 170 / 743, 691 / 2664 →
+679 / 2699; QFT-8 80 / 333 → 80 / 319. Held-out Clifford+T: CX 4631 /
+8963 → 4356 / 8873 (12 of 12 fewer; 12–16 qubits 3589 → 3444), CZ 4372 /
+17340 → 4167 / 16972 (10 of 12 fewer). Held-out Hamiltonians: CX 10068
+→ 10036, CZ 9963 → 9937 (one row each). `small.py` on the chip: CX 1126 /
+3574 → 1068 / 3401, CZ 1122 / 5429 → 1102 / 5396. No compilation got
+more two-qubit gates; five benchmark rows and some held-out ones have
+more gates in all (at most +36 on the benchmark, +204 on held-out
+Clifford+T-14 with CX: 596 / 1041 → 554 / 1245), as QCC's cost puts
+two-qubit gates first. All-to-all and Qiskit + QCC unchanged; `check.py`
+passes. Time (paired wheels, interleaved, medians of 5, 100
+compilations): chip rows 1.95× CX and 1.63× CZ in geometric mean
+(Clifford+T-16 CX 97 → 793 ms, CZ 384 → 1001 ms; Hamiltonian-16 1.36 →
+1.90 s, 2.98 → 4.26 s; Quantum Volume 16 CX 151 → 670 ms for nothing;
+GHZ and Heisenberg unchanged), held-out Clifford+T 3.18× / 1.81×,
+Hamiltonians 1.54× / 1.22×. Outputs where no window won are byte for byte
+the same (65 of 100).
+
+**Learned.** Measure what windowing costs on its own first: routed
+windows alone lost 5–10% to whole routing, so the networks' wins had to
+pay that back; 16 tie-breakings per window recovered most of it. On the
+8-qubit test cell the whole-circuit network always wins, so a unit test
+of windows must compete with routing alone.
+
+**Next.** The windows' time (share work between widths, fewer layouts,
+skip circuits that never gain); windows chosen better (a beam, cuts at
+quiet points, splicing into SABRE's routing); the small-circuit network
+time.
+
 ## 2026-12-05 — Repeated network trials optimized once (0.4.21)
 
 **What.** `core/src/parallel.rs`: `Shared`, results shared between work

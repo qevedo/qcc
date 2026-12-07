@@ -130,6 +130,11 @@ pub fn promising_on_chip(instructions: &[Instruction], qubits: usize, needs_swap
         && (two_qubit >= CX_PER_ROTATION * rotations || needs_swaps && qubits <= SMALL_ON_CHIP)
 }
 
+/// The non-Clifford Z rotations of `instructions`.
+pub fn non_clifford_rotations(instructions: &[Instruction]) -> usize {
+    rotations_and_two_qubit_gates(instructions).0
+}
+
 /// The non-Clifford Z rotations and the two-qubit gates of `instructions`.
 fn rotations_and_two_qubit_gates(instructions: &[Instruction]) -> (usize, usize) {
     let mut rotations = 0;
