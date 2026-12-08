@@ -32,6 +32,15 @@ python benchmarks/compilation/check.py   # no circuit may get more gates than re
 - Call the simulator "the Qevedo simulator" or "Qevedo" in prose. `qvd` is
   still the simulator's Rust crate name, and that's fine in code.
 
+## Comparing with other compilers
+
+Give each compiler its best documented settings (Qiskit at
+`optimization_level=3` with its default seeds, pytket's strongest pass
+sequence, UCC's defaults) and the same input circuits, measure time the same
+way for every compiler, prefer standard suites (Benchpress, MQT Bench,
+QASMBench) to circuits of our own, and let scripts write every number. If
+a comparison cannot meet these, do not publish it as a gain.
+
 ## Automation in these repositories
 
 The owner, Alejandro Morais (Qevedo Computing), runs a daily cloud routine,
