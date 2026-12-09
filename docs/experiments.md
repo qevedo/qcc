@@ -17,17 +17,22 @@ stated) and only comparable within that run.
 
 In priority order. Replace this list at the end of each run.
 
-1. **Time of the windowed candidates** (2026-12-07). 0.4.22 tries windows
-   on every circuit with a rotation that needs SWAPs: 4 widths × each
-   SABRE layout, each window 16 routings and 12 networks. Paired against 0.4.21: chip rows 1.95× (CX) / 1.63× (CZ) the time,
-   Clifford+T-16 CX 97 → 793 ms, Quantum Volume 16 151 → 670 ms for
-   nothing, held-out Clifford+T 3.18× / 1.81×.
-   Untried: share work between widths (a `Shared` memo keyed by window
-   and starting layout only hits the first window of each width today;
-   widths that nest, e.g. 32 / 64 / 96 sharing boundaries, would share
-   more), fewer layouts (one layout: grid 5008 → 5027, Clifford+T-16 693
-   → 733), a gate that skips circuits that never gain (Quantum Volume:
-   0.14 → 0.56 s for nothing in the prototype).
+1. **Time of the windowed candidates** (2026-12-07, 2026-12-09). 0.4.23
+   took exact speed-ups of the windows' networks (chip rows 0.938× CX,
+   0.956× CZ; held-out Clifford+T 0.893× / 0.959×), but most of 0.4.22's
+   1.95× / 1.63× remains: Clifford+T-16 CX 97 ms (0.4.21) → 607 ms,
+   Quantum Volume 16 still 0.52 s for nothing. Profile (2026-12-09): 97% of
+   the windowed CPU time is `synthesize_on`; after 0.4.23 on Clifford+T-16
+   the tail's `pair_from` is 19% of all instructions (Steiner BFS 10%), the
+   rotations' greedy (`changes_on`, `emit`'s conjugations) most of the
+   rest; on QV-16 the greedy dominates. Untried: a gate that skips circuits
+   whose windows never win (needs a predictor; QV never wins), a memo of a
+   row's tail pricing while its images and the qubits its trees read stay
+   unchanged, `cleaned_and_routed` skipping SABRE for the chip-tail ending
+   (all its CXs coupled; only the winner needs SABRE's gate order; about 5%
+   of QV-16's instructions), per-qubit lists of the scored Paulis in
+   `changes_on` (same summation order needed), sharing between widths
+   (no exact hits: the layouts differ after the first window).
 2. **Windows chosen better** (2026-12-07). Each window is chosen
    greedily by its own estimate, and boundaries are fixed by count. Untried:
    a beam over windows (keep the best k layouts after each window), cuts
@@ -67,6 +72,7 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 | Date | Version | Change | Effect |
 |---|---|---|---|
+| 2026-12-09 | 0.4.23 | Exact speed-ups of `synthesize_on` (`pauli_network.rs`), for the windows of 0.4.22: the chip tail (`clifford_on`) prices pairs by counts (`Sink`, `Counts`) and makes only the winner's gates; `Locals` and `Tree` in place of `Vec`s in `to_z` / `to_x` / `steiner_tree`; a per-image bound `max(qubits beyond t, farthest distance)` (`gathering_bound`) skipping images within a row (`pair_within`); commuting `layers` recomputed only when a rotation leaves (Cliffords preserve commutation) | 100 of 100 compilations byte-identical (32 chip rows, 68 held-out). Paired wheels, medians of 5: chip rows 0.938× CX (3.91 → 3.48 s summed), 0.956× CZ; held-out Hamiltonians 0.908× / 0.974×, Clifford+T 0.893× / 0.959×; Hamiltonian-16 CX 1.76 → 1.48 s, CZ 4.01 → 3.63 s; held-out Clifford+T-16 CX 905 → 711 ms; QV-16 CX 524 → 516 ms. Clifford+T-16 CX instructions 28.4 → 23.5 G |
 | 2026-12-07 | 0.4.22 | Windowed candidates on a chip (`windowed_on_chip`, `windows`, `windowed`, `routed_window`, `window_network`, `cleaned_and_routed` in `device.rs`): the direct candidate cut into windows of 32 / 48 / 64 / 96 two-qubit gates; from each SABRE layout each window routed (best of 16 `route_ahead`, 20 gates of lookahead) or synthesized on the chip (`synthesize_on`, 12 trials, both endings) from where the last left the qubits, cheaper estimate kept; the 2 best candidates optimized beside the others. Tried on any circuit with a non-Clifford rotation whose routings all needed SWAPs | Chip CX 2q vs Qiskit 0.865× → 0.845×, CZ 0.850× → 0.827×. CX: Clifford+T-8 198 → 175, -16 733 → 693, adder-16 146 → 133, Hamiltonian-16 1035 → 1006, QAOA-8 92 → 86; CZ: adder-16 149 → 119, Clifford+T-8 199 → 170, -16 691 → 679. Held-out Clifford+T CX 4631 → 4356 (12 of 12 fewer), CZ 4372 → 4167; Hamiltonians CX 10068 → 10036, CZ 9963 → 9937; `small.py` chip CX 1126 → 1068, CZ 1122 → 1102. None of 100 compilations more 2q; 5 benchmark rows more gates in all (at most +36). Time (paired wheels, medians of 5): chip rows 1.95× CX, 1.63× CZ (geo); Clifford+T-16 CX 97 → 793 ms, QV-16 151 → 670 ms for nothing; held-out Clifford+T 3.18× / 1.81×, Hamiltonians 1.54× / 1.22× |
 | 2026-12-05 | 0.4.21 | Repeated work optimized once (`Shared`, `map_distinct` in `parallel.rs`; `identical` in `ir.rs`, bitwise parameters): network trials with the same network share one pipeline (`through_pauli_network`), chip-network trials with the same networks and layout one cleanup and routing (`networks_on_chip`), equal routed jobs one optimization (`compile_with`) | 268 of 268 compilations byte-identical (benchmark rows, `small.py` four ways, 68 held-out). Repeats: 86 of 360 network trials (`small.py` all-to-all CX), 349 of 1260 chip networks. Paired (medians of 7 / 3): small circuits all-to-all CX 0.907× (262 → 244 ms), CZ 0.939×; chip 1.002× / 0.982×; held-out chip 1.004× / 1.009×; chip Hamiltonian-16 CX 0.993× (9 reps) |
 | 2026-12-03 | 0.4.20 | The Pauli network tried on every circuit acting on up to 6 qubits with a non-Clifford rotation (`promising`, `SMALL`, `pauli_network.rs`; the old CX-per-rotation rule is now `dense_in_cx`), kept as before only with no more of either count; on a chip its routings seed a second group of chip networks, ranked apart (`device.rs`), so the old candidates all stay. New `benchmarks/compilation/small.py` (30 held-out circuits of 3–6 qubits, QCC and Qiskit, checked) | `small.py` all-to-all CX 884 / 3176 → 834 / 2983 (Qiskit 1121 / 4397; 11 of 30 cheaper, none costlier; Heisenberg-3 24 / 79 → 10 / 43, QAOA-4 24 → 18, a 4-qubit Clifford+T 36 → 21), CZ 874 / 4311 → 830 / 4121; chip CX 1139 / 3596 → 1126 / 3574, CZ 1132 / 5474 → 1122 / 5429 (one chip row 36 / 116 → 34 / 122). Held-out Clifford+T CX 4645 / 8990 → 4631 / 8963, CZ 4378 → 4372 (only the 6-qubit two changed). All 80 benchmark compilations and the 44 held-out Hamiltonian ones byte-identical, same time (1.03× / 1.00×). Small circuits 1.67× the time (geo, paired; all-to-all CX 2.64×, 102 → 240 ms summed) |
@@ -202,6 +208,11 @@ Tuning grid: 9 random Clifford+T circuits (as `circuits.clifford_t`, depth 40; n
 - **The unit test on the 8-qubit cell against whole-circuit networks**: windows (widths 4–16, 24–40 layers) were cheaper on 0–1 of 8 circuits: on so few qubits the whole network wins. The test compares windows against routing alone (5 of 8 cheaper).
 - **Ruled out while measuring**: the prototype seeded the 16 window routings `seed + 7919k`, the shipped code `seed + k`; Clifford+T-16 came out 731 and 693, the rest equal: another sign of the greedy's noise, not of the seeding.
 
+**Windowed candidates' time (`device.rs`, `pauli_network.rs`, 2026-12-09)**
+- **Branch-and-bound across the windowed candidates** (stop a candidate once its partial sum of window estimates exceeds the second-best finished candidate's total; exact, only 2 of 8 are kept). Simulated on per-window timelines of Clifford+T-16 and QV-16 (CX), 4 workers in `map_ordered`'s order: 0 ms saved on both. The 8 finish within about 10% of each other (Clifford+T-16 totals 698–830, QV-16 885–992) and start together on 4 cores, so no bound is known in time. Retry only if candidates run in sequence (e.g. on 1 core or WebAssembly).
+- **Distance-aware bound on the pair order alone** (the lower image bound with `max(qubits, farthest distance)` instead of qubits, sorting and stopping as before): 163 084 → 147 824 pricings on Clifford+T-16 (−9%), from a log of every pricing replayed offline. Shipped with per-image skipping inside a row (`pair_within`), which measured 2.21 → 1.78 s single-core with the other changes (the skipping not measured apart).
+- **Ruled out while profiling**: the windows' 16 SABRE routings per window are 3% of the windowed CPU time (Clifford+T-16: 69 ms of 2.1 s; QV-16 89 ms of 1.5 s), and repeated networks within a window's 12 trials are 6–16% of networks (62 of 672, 228 of 1440): neither is where the time goes. `cleaned_and_routed` is 11–15% of instructions.
+
 **CZ devices (`passes.rs`, `until_fixed_point`)**
 - **Rounds without the last-pass single-qubit shift, then one final full pass ("mode 2")** (2026-11-03). Hamiltonian-16 4430 gates in 4896 ms against mode 1's 4572 in 4445 ms. But it was worse on Clifford+T-8 (229 vs 227), QAOA-16 (713 vs 704), QAOA-8 (363 vs 360), Hamiltonian-8 (1334 vs 1333) and slightly worse on CX rows. Mode 1 shipped.
 - **Per-CZ H-side orientation** (2026-11-03, Python prototype on device output plus one recompile). Choose which qubit of each CZ takes the H, scored by "neighbouring runs become diagonal" or by √X count. Gates against a plain second pass:
@@ -270,6 +281,9 @@ Tuning grid: 9 random Clifford+T circuits (as `circuits.clifford_t`, depth 40; n
 - **External research, 2026-12-07** (one search, after choosing Next item 1). IBM's RL resynthesis of Pauli networks (arXiv:2503.14448) collects sub-blocks after routing and resynthesizes them on the coupling map, close in spirit to windows but with trained models; Canopus (arXiv:2511.04608), routing on canonical two-qubit representations for heavy-hex, a candidate for Next 11; PHOENIX (arXiv:2504.03529) still not compared. Not tried.
 - **A beam or DP over windows** (2026-12-07): the layout after a window depends on every choice before it, so there is no small DP state; a beam of k layouts per window costs k× the windows' time, already the largest cost of 0.4.22. Not tried (Next 2).
 
+- **External research, 2026-12-09** (one search, after choosing Next item 1 as a measured weakness): IBM's RL Pauli-network resynthesis (arXiv:2503.14448), PHOENIX (arXiv:2504.03529), Paulihedral (arXiv:2109.03371), Canopus (arXiv:2511.04608) came up again; nothing on making windowed synthesis cheaper. Not tried.
+- **A memo of tail pricings across steps** (2026-12-09): a row's `pair_on` result for qubit t stays valid while its images and every `allowed` bit its Steiner searches read are unchanged; the chosen row's gates touch most rows of a window's dense Clifford (winners need up to 26 CXs), so the hit rate is unknown. Not built; measure the hit rate first.
+
 ## Method lessons
 
 - **Timing on the VM.**
@@ -316,3 +330,6 @@ Tuning grid: 9 random Clifford+T circuits (as `circuits.clifford_t`, depth 40; n
 - **A barrier costs more than the repeats it lets you skip** (2026-12-05): splitting a parallel loop into "make keys, then compute distinct ones" made the chip 4–8% slower where keys seldom repeat; a shared memo (`Shared`, a `OnceLock` per key) skips the same work without idle cores. Check the targets where nothing repeats, not only those where much does.
 - **Measure what windowing itself costs before building on it** (2026-12-07): routing the windows alone, without the networks, showed the 5–10% a window's routing loses to SABRE's whole routing, and that 16 tie-breakings won most of it back; without that baseline the networks' gain would have been misread.
 - **A cheap test chip cannot show a size-dependent win** (2026-12-07): on the 8-qubit test cell the whole-circuit network dominates, so the windows' unit test compares against routing alone; mutation (layouts not tracked after a network window) fails its equivalence check.
+- **Single-core time as a work measure** (2026-12-09): `taskset -c 1` makes `available_parallelism` 1, so `map_ordered` runs in sequence and the driver's time is the total work (stable to ~2%), where 4-thread wall times of the same build moved ±10%.
+- **A stash-and-build for the old binary overwrites `target/`** (2026-12-09): building the old driver after `git stash` left the old binary in `target/release/examples`, and the next callgrind ran it (28.4 G "after" equal to before). Copy both binaries out with distinct names and rebuild before profiling.
+- **Log every pricing, replay offline** (2026-12-09): one `eprintln!` per tail pricing (step, bounds, CXs) and a Python replay answered how much any bound would prune (9%) without a build per variant; the same with per-window timelines answered branch-and-bound (nothing) in minutes.

@@ -869,43 +869,64 @@ fn connected(g: &CouplingGraph, set: u128) -> bool {
     seen == set
 }
 
+/// A tree of [`steiner_tree`]: each qubit's parent and the tree's qubits,
+/// each after its parent, held in place (qubits below [`MAX_QUBITS`] fit a
+/// byte): the tail on a device grows several for every pair of images it
+/// prices, and five `Vec`s each were a large part of its time.
+#[derive(Clone, Copy, Debug)]
+struct Tree {
+    parent: [u8; MAX_QUBITS],
+    order: [u8; MAX_QUBITS],
+    len: usize,
+}
+
+impl Tree {
+    /// The parent of `v`, a qubit of the tree other than its root.
+    fn parent(&self, v: usize) -> usize {
+        usize::from(self.parent[v])
+    }
+
+    /// The tree's qubits, the root first, each after its parent.
+    fn order(&self) -> impl DoubleEndedIterator<Item = usize> + ExactSizeIterator + '_ {
+        self.order[..self.len].iter().map(|&v| usize::from(v))
+    }
+}
+
 /// A tree of `g` through qubits of `allowed` only, joining `root` to every
-/// qubit of `terminals` (all in `allowed`): each qubit's parent
-/// (`usize::MAX` for the root and the qubits outside), and the tree's
-/// qubits, each after its parent. Grown from the root by the shortest path
-/// to the closest terminal not yet in it, again and again (the heuristic of
-/// Takahashi and Matsuyama for Steiner trees, within twice the optimum).
-/// None if `allowed` does not connect them.
-fn steiner_tree(
-    g: &CouplingGraph,
-    allowed: u128,
-    root: usize,
-    terminals: u128,
-) -> Option<(Vec<usize>, Vec<usize>)> {
-    let n = g.qubits();
-    let mut parent = vec![usize::MAX; n];
-    let mut previous = vec![usize::MAX; n];
-    let mut order = vec![root];
+/// qubit of `terminals` (all in `allowed`). Grown from the root by the
+/// shortest path to the closest terminal not yet in it, again and again
+/// (the heuristic of Takahashi and Matsuyama for Steiner trees, within twice
+/// the optimum). None if `allowed` does not connect them.
+fn steiner_tree(g: &CouplingGraph, allowed: u128, root: usize, terminals: u128) -> Option<Tree> {
+    let mut out = Tree {
+        parent: [u8::MAX; MAX_QUBITS],
+        order: [0; MAX_QUBITS],
+        len: 1,
+    };
+    out.order[0] = root as u8;
+    let mut previous = [u8::MAX; MAX_QUBITS];
     let mut tree: u128 = 1 << root;
-    let mut queue = Vec::with_capacity(n);
-    let mut path = Vec::new();
+    // Each qubit is queued at most once per search, and each path is new.
+    let mut queue = [0u8; MAX_QUBITS];
+    let mut path = [0u8; MAX_QUBITS];
     while terminals & !tree != 0 {
         // Breadth first from the whole tree, to the first terminal met.
-        queue.clear();
-        queue.extend_from_slice(&order);
+        queue[..out.len].copy_from_slice(&out.order[..out.len]);
+        let mut queued = out.len;
         let mut seen = tree;
         let mut found = None;
         let mut head = 0;
-        'search: while head < queue.len() {
-            let u = queue[head];
+        'search: while head < queued {
+            let u = usize::from(queue[head]);
             head += 1;
             for &v in g.neighbours(u) {
                 if seen >> v & 1 == 1 || allowed >> v & 1 == 0 {
                     continue;
                 }
                 seen |= 1 << v;
-                previous[v] = u;
-                queue.push(v);
+                previous[v] = u as u8;
+                queue[queued] = v as u8;
+                queued += 1;
                 if terminals >> v & 1 == 1 {
                     found = Some(v);
                     break 'search;
@@ -913,47 +934,88 @@ fn steiner_tree(
             }
         }
         let mut v = found?;
-        path.clear();
+        let mut steps = 0;
         while tree >> v & 1 == 0 {
-            path.push(v);
-            v = previous[v];
+            path[steps] = v as u8;
+            steps += 1;
+            v = usize::from(previous[v]);
         }
-        for &v in path.iter().rev() {
-            parent[v] = previous[v];
+        for &v in path[..steps].iter().rev() {
+            out.parent[usize::from(v)] = previous[usize::from(v)];
             tree |= 1 << v;
-            order.push(v);
+            out.order[out.len] = v;
+            out.len += 1;
         }
     }
-    Some((parent, order))
+    Some(out)
 }
 
-/// `gate` applied to both Paulis of `ps`, and appended to `gates`.
-fn apply(gate: Gate, ps: &mut [Pauli; 2], gates: &mut Vec<Gate>) {
+/// Where [`gather`] and [`State::pair_from`] put the gates they choose: the
+/// gates themselves, or only how many there are ([`Counts`]). The tail on a
+/// device prices up to a few dozen pairs of images for each row it
+/// decouples and keeps one, so it prices them by counts and builds the
+/// winner's gates once, by the same steps: on a 16-qubit Clifford+T circuit
+/// cut into windows (0.4.22), making the gate lists of the pairs it then
+/// threw away was most of the tail's time.
+trait Sink: Default {
+    fn push(&mut self, gate: Gate);
+    /// The CXs and the gates in all pushed so far.
+    fn counts(&self) -> (usize, usize);
+    fn append(&mut self, other: Self);
+}
+
+impl Sink for Vec<Gate> {
+    fn push(&mut self, gate: Gate) {
+        Vec::push(self, gate);
+    }
+    fn counts(&self) -> (usize, usize) {
+        let cxs = self.iter().filter(|g| matches!(g, Gate::Cx(..))).count();
+        (cxs, self.len())
+    }
+    fn append(&mut self, other: Self) {
+        self.extend(other);
+    }
+}
+
+/// A [`Sink`] that only counts: the CXs, and the gates in all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Counts(usize, usize);
+
+impl Sink for Counts {
+    fn push(&mut self, gate: Gate) {
+        self.0 += usize::from(matches!(gate, Gate::Cx(..)));
+        self.1 += 1;
+    }
+    fn counts(&self) -> (usize, usize) {
+        (self.0, self.1)
+    }
+    fn append(&mut self, other: Self) {
+        self.0 += other.0;
+        self.1 += other.1;
+    }
+}
+
+/// `gate` applied to both Paulis of `ps`, and pushed to `gates`.
+fn apply(gate: Gate, ps: &mut [Pauli; 2], gates: &mut impl Sink) {
     gate.conjugate(&mut ps[0]);
     gate.conjugate(&mut ps[1]);
     gates.push(gate);
 }
 
-/// Gather the letters of `ps[which]` (on the qubits of the tree `parent`,
-/// `order` from [`steiner_tree`]) onto the tree's root, children before
+/// Gather the letters of `ps[which]` (on the qubits of `tree`, from
+/// [`steiner_tree`]) onto the tree's root, children before
 /// parents: a letter whose parent has one is cleared by a CX between them
 /// once both are Z (Z on the control and the target becomes Z on the
 /// target); one whose parent has none is moved there by two (X on the
 /// control becomes X on both, and X on both X on the control's partner).
 /// So a qubit of the tree outside the Pauli costs two CXs, one in it one.
-fn gather(
-    ps: &mut [Pauli; 2],
-    which: usize,
-    parent: &[usize],
-    order: &[usize],
-    gates: &mut Vec<Gate>,
-) {
-    for &v in order[1..].iter().rev() {
+fn gather(ps: &mut [Pauli; 2], which: usize, tree: &Tree, gates: &mut impl Sink) {
+    for v in tree.order().skip(1).rev() {
         let letter = ps[which].letter(v);
         if letter == 0 {
             continue;
         }
-        let p = parent[v];
+        let p = tree.parent(v);
         if ps[which].letter(p) == 0 {
             for gate in to_x(v, letter) {
                 apply(gate, ps, gates);
@@ -974,23 +1036,51 @@ fn gather(
 }
 
 /// [`to_z`] or [`to_x`].
-type LocalTo = fn(usize, u8) -> Vec<Gate>;
+type LocalTo = fn(usize, u8) -> Locals;
+
+/// Up to two local Cliffords on one qubit, as [`to_z`] and [`to_x`] give
+/// them: in place rather than in a `Vec`, as they are asked for at every
+/// qubit of every tree the tail on a device prices.
+#[derive(Clone, Copy, Debug)]
+struct Locals {
+    gates: [Gate; 2],
+    len: usize,
+}
+
+impl Locals {
+    fn new(gates: &[Gate]) -> Locals {
+        let mut out = Locals {
+            gates: [Gate::H(0); 2],
+            len: gates.len(),
+        };
+        out.gates[..gates.len()].copy_from_slice(gates);
+        out
+    }
+}
+
+impl IntoIterator for Locals {
+    type Item = Gate;
+    type IntoIter = std::iter::Take<std::array::IntoIter<Gate, 2>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.gates.into_iter().take(self.len)
+    }
+}
 
 /// Local Cliffords on `q` taking `letter` (1 = X, 2 = Z, 3 = Y) to Z.
-fn to_z(q: usize, letter: u8) -> Vec<Gate> {
+fn to_z(q: usize, letter: u8) -> Locals {
     match letter {
-        1 => vec![Gate::S(q), Gate::Sx(q)],
-        3 => vec![Gate::Sx(q)],
-        _ => vec![],
+        1 => Locals::new(&[Gate::S(q), Gate::Sx(q)]),
+        3 => Locals::new(&[Gate::Sx(q)]),
+        _ => Locals::new(&[]),
     }
 }
 
 /// Local Cliffords on `q` taking `letter` to X.
-fn to_x(q: usize, letter: u8) -> Vec<Gate> {
+fn to_x(q: usize, letter: u8) -> Locals {
     match letter {
-        2 => vec![Gate::Sx(q), Gate::S(q)],
-        3 => vec![Gate::Sdg(q)],
-        _ => vec![],
+        2 => Locals::new(&[Gate::Sx(q), Gate::S(q)]),
+        3 => Locals::new(&[Gate::Sdg(q)]),
+        _ => Locals::new(&[]),
     }
 }
 
@@ -1244,8 +1334,15 @@ impl State<'_, '_> {
 
     fn rotations(&mut self) {
         let mut stuck = 0;
+        // Whether two Paulis commute is the same after any Clifford
+        // conjugates both, so the gates emitted below leave the layers as
+        // they were: they change only when a rotation leaves the window. On
+        // the 16-qubit Quantum Volume circuit's windows on the chip,
+        // working them out again after every gate was the largest single
+        // cost of the synthesis.
+        let mut layers = self.layers();
         while !self.pending.is_empty() {
-            let layers = self.layers();
+            debug_assert_eq!(layers, self.layers());
             // Emit a rotation of the first layer that acts on one qubit.
             let ready =
                 (0..layers.len()).find(|&i| layers[i] == 0 && self.pending[i].0.weight() <= 1);
@@ -1259,6 +1356,7 @@ impl State<'_, '_> {
                     self.out.push(Instruction::gate("rz", [q], [angle]));
                 }
                 self.pending.remove(i);
+                layers = self.layers();
                 stuck = 0;
                 continue;
             }
@@ -1387,8 +1485,14 @@ impl State<'_, '_> {
     /// controlling σ on `a`, with a CX(b, a).
     fn both_ways(sigma: u8, tau: u8, a: usize, b: usize) -> [Vec<Gate>; 2] {
         [
-            [to_z(a, sigma), to_x(b, tau), vec![Gate::Cx(a, b)]].concat(),
-            [to_x(a, sigma), to_z(b, tau), vec![Gate::Cx(b, a)]].concat(),
+            (to_z(a, sigma).into_iter())
+                .chain(to_x(b, tau))
+                .chain([Gate::Cx(a, b)])
+                .collect(),
+            (to_x(a, sigma).into_iter())
+                .chain(to_z(b, tau))
+                .chain([Gate::Cx(b, a)])
+                .collect(),
         ]
     }
 
@@ -1497,7 +1601,7 @@ impl State<'_, '_> {
             return State::reduction(p, a, b);
         }
         let next = g.path(a, b)[1];
-        let mut gates = to_z(a, p.letter(a));
+        let mut gates: Vec<Gate> = to_z(a, p.letter(a)).into_iter().collect();
         gates.extend([Gate::Cx(next, a), Gate::Cx(a, next)]);
         gates
     }
@@ -1589,49 +1693,63 @@ impl State<'_, '_> {
         while !rows.is_empty() {
             // Gathering an image onto t takes a CX on every qubit of its
             // tree but t (see `gather`), so at least one on each of its other
-            // qubits: no pricing of a row for t needs fewer CXs than the
-            // fewer qubits besides t that one of its images acts on. The
-            // rows are priced in the order of that bound, and once it is
-            // more than the CXs of the best so far, the rest cannot win.
-            // The best is the first of the fewest CXs, then gates, in the
-            // order of t then the row, as in a loop over them, so the
-            // choice is the same as pricing them all: on the 16-qubit
-            // benchmark Hamiltonian 60 394 pricings are left of 146 458.
-            let mut order: Vec<(usize, usize, usize)> = Vec::new();
+            // qubits, and the tree reaches the image's qubit farthest from
+            // t: no pricing of a row for t from one image first needs fewer
+            // CXs than that image's qubits besides t, nor than that
+            // distance ([`State::gathering_bound`]). The rows are priced in
+            // the order of the lower of the two images' bounds, and once it
+            // is more than the CXs of the best so far, the rest cannot win;
+            // within a row, an image whose own bound is more than that is
+            // not priced first either ([`State::pair_within`]). The best is
+            // the first of the fewest CXs, then gates, in the order of t
+            // then the row, as in a loop over them, so the choice is the
+            // same as pricing them all: on the 16-qubit benchmark
+            // Hamiltonian 60 394 pricings are left of 146 458 by the first
+            // rule (counting qubits alone).
+            let mut order: Vec<(usize, usize, usize, [usize; 2])> = Vec::new();
             for t in (0..n).filter(|&t| free >> t & 1 == 1) {
                 let rest = free & !(1 << t);
                 if rest != 0 && !connected(g, rest) {
                     continue;
                 }
-                let beyond = |p: Pauli| (p.support() & !(1 << t)).count_ones() as usize;
                 for (k, &q) in rows.iter().enumerate() {
-                    let bound = beyond(self.rows[2 * q]).min(beyond(self.rows[2 * q + 1]));
-                    order.push((bound, t, k));
+                    let bounds = [self.rows[2 * q], self.rows[2 * q + 1]]
+                        .map(|p| State::gathering_bound(g, p, t));
+                    order.push((bounds[0].min(bounds[1]), t, k, bounds));
                 }
             }
             if bounded {
                 order.sort_unstable();
             }
-            // (CXs, gates, t, which row, the gates).
-            let mut best: Option<(usize, usize, usize, usize, Vec<Gate>)> = None;
-            for (bound, t, k) in order {
-                if bounded && best.as_ref().is_some_and(|b| bound > b.0) {
+            // (CXs, gates, t, which row), priced by counts ([`Counts`]); the
+            // winner's gates are made once it is known, by the same steps.
+            let mut best: Option<(usize, usize, usize, usize)> = None;
+            for (bound, t, k, bounds) in order {
+                let limit = best.map_or(usize::MAX, |b| b.0);
+                if bounded && bound > limit {
                     break;
                 }
                 let q = rows[k];
                 let pair = [self.rows[2 * q], self.rows[2 * q + 1]];
-                let Some(gates) = State::pair_on(g, pair, t, free) else {
+                let priced = match bounded {
+                    true => State::pair_within(g, pair, t, free, bounds, limit),
+                    // As before 0.4.23, from the gates themselves.
+                    false => State::pair_on::<Vec<Gate>>(g, pair, t, free).map(|gates| {
+                        let (cxs, len) = gates.counts();
+                        Counts(cxs, len)
+                    }),
+                };
+                let Some(Counts(cxs, len)) = priced else {
                     continue;
                 };
-                let cxs = gates.iter().filter(|g| matches!(g, Gate::Cx(..))).count();
-                if best
-                    .as_ref()
-                    .is_none_or(|b| (cxs, gates.len(), t, k) < (b.0, b.1, b.2, b.3))
-                {
-                    best = Some((cxs, gates.len(), t, k, gates));
+                if best.is_none_or(|b| (cxs, len, t, k) < b) {
+                    best = Some((cxs, len, t, k));
                 }
             }
-            let (_, _, t, k, gates) = best.expect("a free qubit that keeps the rest connected");
+            let (_, _, t, k) = best.expect("a free qubit that keeps the rest connected");
+            let q = rows[k];
+            let pair = [self.rows[2 * q], self.rows[2 * q + 1]];
+            let gates: Vec<Gate> = State::pair_on(g, pair, t, free).expect("priced already");
             for gate in gates {
                 self.emit(gate);
             }
@@ -1647,18 +1765,56 @@ impl State<'_, '_> {
     /// `pair` (a row's images, which anticommute and act on `free` only)
     /// `±X_t` and `±Z_t`, or None if `free` cannot connect them: the cheaper
     /// of [`State::pair_from`] from either image (fewer CXs, then gates).
-    fn pair_on(g: &CouplingGraph, pair: [Pauli; 2], t: usize, free: u128) -> Option<Vec<Gate>> {
-        let key = |gates: &Vec<Gate>| {
-            let cxs = gates.iter().filter(|g| matches!(g, Gate::Cx(..))).count();
-            (cxs, gates.len())
-        };
+    fn pair_on<S: Sink>(g: &CouplingGraph, pair: [Pauli; 2], t: usize, free: u128) -> Option<S> {
         match (
-            State::pair_from(g, pair, 0, t, free),
-            State::pair_from(g, pair, 1, t, free),
+            State::pair_from::<S>(g, pair, 0, t, free),
+            State::pair_from::<S>(g, pair, 1, t, free),
         ) {
-            (Some(a), Some(b)) => Some(if key(&b) < key(&a) { b } else { a }),
+            (Some(a), Some(b)) => Some(if b.counts() < a.counts() { b } else { a }),
             (a, b) => a.or(b),
         }
+    }
+
+    /// [`State::pair_on`] by counts, except that an image whose lower bound
+    /// (`bounds`, [`State::gathering_bound`]) is more than `limit` CXs is
+    /// not tried first, nor the second if its bound is more than the first's
+    /// CXs: neither could then be cheapest, so the choice among the pairs
+    /// within `limit` is the same, and a pair that is not cannot be chosen.
+    fn pair_within(
+        g: &CouplingGraph,
+        pair: [Pauli; 2],
+        t: usize,
+        free: u128,
+        bounds: [usize; 2],
+        limit: usize,
+    ) -> Option<Counts> {
+        let a = (bounds[0] <= limit)
+            .then(|| State::pair_from::<Counts>(g, pair, 0, t, free))
+            .flatten();
+        let limit = a.map_or(limit, |a| limit.min(a.0));
+        let b = (bounds[1] <= limit)
+            .then(|| State::pair_from::<Counts>(g, pair, 1, t, free))
+            .flatten();
+        match (a, b) {
+            (Some(a), Some(b)) => Some(if b.counts() < a.counts() { b } else { a }),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// The fewest CXs [`State::pair_from`] can need with `p` the image
+    /// gathered first onto `t`: [`gather`] takes at least one CX on each
+    /// qubit of its tree but the root, and the tree holds every qubit of `p`
+    /// and a path from `t` to the farthest of them.
+    fn gathering_bound(g: &CouplingGraph, p: Pauli, t: usize) -> usize {
+        let beyond = p.support() & !(1 << t);
+        let mut farthest = 0;
+        let mut rest = beyond;
+        while rest != 0 {
+            let v = rest.trailing_zeros() as usize;
+            rest &= rest - 1;
+            farthest = farthest.max(g.distance(t, v) as usize);
+        }
+        farthest.max(beyond.count_ones() as usize)
     }
 
     /// [`State::pair_on`], gathering `pair[first]` first: onto `t` along a
@@ -1668,35 +1824,35 @@ impl State<'_, '_> {
     /// fewest CXs), from which one CX clears it, keeping `t`'s letter:
     /// CX(k, t) clears Z on `k` and keeps X on `t`, CX(t, k) clears X on
     /// `k` and keeps Z on `t`.
-    fn pair_from(
+    fn pair_from<S: Sink>(
         g: &CouplingGraph,
         pair: [Pauli; 2],
         first: usize,
         t: usize,
         free: u128,
-    ) -> Option<Vec<Gate>> {
+    ) -> Option<S> {
         let (second, to_first, to_second): (usize, LocalTo, LocalTo) = if first == 0 {
             (1, to_x, to_z)
         } else {
             (0, to_z, to_x)
         };
         let mut ps = pair;
-        let mut gates = Vec::new();
-        let (parent, order) = steiner_tree(g, free, t, ps[first].support())?;
-        gather(&mut ps, first, &parent, &order, &mut gates);
+        let mut gates = S::default();
+        let tree = steiner_tree(g, free, t, ps[first].support())?;
+        gather(&mut ps, first, &tree, &mut gates);
         for gate in to_first(t, ps[first].letter(t)) {
             apply(gate, &mut ps, &mut gates);
         }
         let rest = ps[second].support() & !(1 << t);
         if rest != 0 {
             let allowed = free & !(1 << t);
-            let mut best: Option<(usize, [Pauli; 2], Vec<Gate>)> = None;
+            let mut best: Option<(usize, [Pauli; 2], S)> = None;
             for &k in g.neighbours(t).iter().filter(|&&k| allowed >> k & 1 == 1) {
-                let Some((parent, order)) = steiner_tree(g, allowed, k, rest) else {
+                let Some(tree) = steiner_tree(g, allowed, k, rest) else {
                     continue;
                 };
-                let (mut ps_k, mut gates_k) = (ps, Vec::new());
-                gather(&mut ps_k, second, &parent, &order, &mut gates_k);
+                let (mut ps_k, mut gates_k) = (ps, S::default());
+                gather(&mut ps_k, second, &tree, &mut gates_k);
                 // The letter on k as the second's on t would be cleared by
                 // the CX: Z for X on t (CX(k, t)), X for Z on t (CX(t, k)).
                 let clearing = if first == 0 { to_z } else { to_x };
@@ -1709,14 +1865,14 @@ impl State<'_, '_> {
                     Gate::Cx(t, k)
                 };
                 apply(cx, &mut ps_k, &mut gates_k);
-                let cxs = gates_k.iter().filter(|g| matches!(g, Gate::Cx(..))).count();
+                let (cxs, _) = gates_k.counts();
                 if best.as_ref().is_none_or(|b| cxs < b.0) {
                     best = Some((cxs, ps_k, gates_k));
                 }
             }
             let (_, ps_k, gates_k) = best?;
             ps = ps_k;
-            gates.extend(gates_k);
+            gates.append(gates_k);
         }
         // The second's letter on t, which anticommutes with the first's, to
         // its own: √X takes Y to Z and keeps X; S† takes Y to X and keeps Z.
@@ -2302,17 +2458,68 @@ mod tests {
     }
 
     #[test]
+    fn pricing_by_counts_and_bounds_agrees_with_the_gates() {
+        // The pairs of images of random Cliffords' rows, on the heavy-hex
+        // chip and the small ones, gathered onto every qubit from either
+        // image: the counts are those of the gates, and the bound is never
+        // more than their CXs.
+        let chip = heavy_hex_19();
+        let mut rng = Rng::new(47);
+        let (mut priced, mut tighter, mut met) = (0, 0, 0);
+        for graph in small_chips().iter().chain([&chip]) {
+            let n = graph.qubits();
+            let free = if n == MAX_QUBITS {
+                u128::MAX
+            } else {
+                (1 << n) - 1
+            };
+            for _ in 0..6 {
+                let circuit: Vec<Instruction> = random_circuit(&mut rng, n, 3 * n)
+                    .into_iter()
+                    .filter(|i| !["rz", "t"].contains(&i.name.as_str()))
+                    .collect();
+                let (_, rows) = extract(&circuit, n).expect("a Clifford");
+                for q in 0..n {
+                    let pair = [rows[2 * q], rows[2 * q + 1]];
+                    for t in 0..n {
+                        for first in 0..2 {
+                            // None where t splits the chip and the second
+                            // image is on both sides: the same either way.
+                            let gates = State::pair_from::<Vec<Gate>>(graph, pair, first, t, free);
+                            let counts = State::pair_from::<Counts>(graph, pair, first, t, free);
+                            assert_eq!(counts.map(|c| c.counts()), gates.map(|g| g.counts()));
+                            let Some(counts) = counts else { continue };
+                            let bound = State::gathering_bound(graph, pair[first], t);
+                            assert!(bound <= counts.0, "{bound} > {}", counts.0);
+                            let qubits = (pair[first].support() & !(1 << t)).count_ones();
+                            priced += 1;
+                            tighter += usize::from(bound > qubits as usize);
+                            met += usize::from(bound == counts.0);
+                        }
+                    }
+                }
+            }
+        }
+        // Not vacuous: the distance makes the bound tighter than counting
+        // qubits for some pairs, and it is reached for some.
+        assert!(tighter > priced / 20, "{tighter} of {priced}");
+        assert!(met > 0);
+    }
+
+    #[test]
     fn steiner_trees_join_their_terminals_through_allowed_qubits() {
         let grid = CouplingGraph::grid(3, 3);
         let support = |qs: &[usize]| qs.iter().fold(0u128, |s, &q| s | 1 << q);
         // Corners 0, 2 and 8 of a 3 × 3 grid from the centre, avoiding 1.
         let allowed = support(&[0, 2, 3, 4, 5, 6, 7, 8]);
-        let (parent, order) = steiner_tree(&grid, allowed, 4, support(&[0, 2, 8])).expect("a tree");
+        let tree = steiner_tree(&grid, allowed, 4, support(&[0, 2, 8])).expect("a tree");
+        let order: Vec<usize> = tree.order().collect();
         assert_eq!(order[0], 4);
         for &v in &order[1..] {
-            assert!(grid.coupled(v, parent[v]));
+            assert!(grid.coupled(v, tree.parent(v)));
             assert!(
-                order.iter().position(|&p| p == parent[v]) < order.iter().position(|&p| p == v)
+                order.iter().position(|&p| p == tree.parent(v))
+                    < order.iter().position(|&p| p == v)
             );
         }
         assert!(order.iter().all(|&v| allowed >> v & 1 == 1));

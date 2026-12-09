@@ -368,7 +368,9 @@ qubits (`core/src/device.rs`):
    layout. A window's rotations are conjugated only by its own Cliffords,
    so they stay short where those of the whole circuit spread over the
    chip from about 12 qubits up. The two windowed candidates with the
-   lowest estimates go through step 4 beside the others.
+   lowest estimates go through step 4 beside the others. The networks' final Cliffords on the chip are priced
+   by counting gates, with lower bounds that skip pairs that cannot win,
+   and only the chosen pair's gates are made (0.4.23).
 
 The result is a circuit on a register `q` of the device's qubits;
 `Circuit.initial_layout` and `Circuit.output_permutation` say on which

@@ -372,23 +372,25 @@ heavy-hex chip with QCC alone (`compile_circuit` with the chip's couplings:
 it optimizes, lays out, routes and optimizes again; see
 `docs/ARCHITECTURE.md`), with Qiskit at level 3, and with Qiskit using QCC as
 its optimization stage, and checks every output's state
-(`results/device.csv`; last run for 0.4.22, on a 4-vCPU Xeon VM). Geometric means over
+(`results/device.csv`; last run for 0.4.23, on a 4-vCPU Xeon VM). Geometric means over
 Qiskit's level 3:
 
 | gates | compiler | two-qubit gates | all gates | median time |
 |---|---|---|---|---|
-| {rz, sx, x, cx} | QCC | 0.845× | 0.786× | 91 ms |
-|  | Qiskit + QCC | 0.969× | 0.839× | 33 ms |
-| {rz, sx, x, cz} | QCC | 0.827× | 0.790× | 157 ms |
-|  | Qiskit + QCC | 0.929× | 0.830× | 65 ms |
+| {rz, sx, x, cx} | QCC | 0.845× | 0.786× | 84 ms |
+|  | Qiskit + QCC | 0.969× | 0.839× | 24 ms |
+| {rz, sx, x, cz} | QCC | 0.827× | 0.790× | 152 ms |
+|  | Qiskit + QCC | 0.929× | 0.830× | 80 ms |
 
-Qiskit's own median in the same run: 29 ms with CX, 30 ms with CZ (20 and
-30 ms in the 0.4.19 run, 30 and 22 ms in the 0.4.18 run: medians of single
+Qiskit's own median in the same run: 28 ms with CX, 21 ms with CZ (29 and
+30 ms in the 0.4.22 run, 20 and 30 ms in the 0.4.19 run: medians of single
 compilations move this much between runs on this VM). QCC's medians rose
 with 0.4.19, which tries a network on the small rows too, and again with
 0.4.22, which tries windows on every row with a rotation that needs SWAPs
-(below). The 16-qubit Hamiltonian, the slowest row, took 1.75 s with CX
-and 4.49 s with CZ in this run (Qiskit 0.09 and 0.12 s).
+(below), and fell a little with 0.4.23, which synthesizes the windows'
+networks faster with the same outputs. The 16-qubit Hamiltonian, the
+slowest row, took 1.41 s with CX and 3.76 s with CZ in this run (Qiskit
+0.09 and 0.12 s).
 
 Two-qubit gates / all gates with CX:
 
@@ -687,6 +689,24 @@ Two-qubit gates / all gates with CX:
   and 1.81× with CZ, the Hamiltonians 1.54× and 1.22×. GHZ and the
   Heisenberg chain, which route without SWAPs, are unchanged. Every output
   where no window won is byte for byte the same.
+- 0.4.23 makes the windows' networks cheaper to synthesize, with the same
+  outputs (`pauli_network.rs`): the Clifford left at the end of a network
+  on the chip is priced by counting gates instead of making the gate
+  lists of the pairs it then throws away, without heap allocations in its
+  Steiner trees and local Cliffords, and with a tighter lower bound per
+  image (a gathering tree reaches the image's farthest qubit), so fewer
+  pairs are priced; the rotations' commuting layers are worked out only
+  when a rotation leaves, as a Clifford changes no commutation. All 100
+  compilations of the paired run (the 32 chip rows and the 68 held-out
+  ones, CX and CZ) are byte for byte the same. Paired against 0.4.22
+  (wheels, interleaved, medians of 5): chip rows 0.938× the time with CX
+  and 0.956× with CZ (geometric means; Clifford+T-16 681 → 607 ms, the
+  Hamiltonian-16 1.76 → 1.48 s with CX and 4.01 → 3.63 s with CZ),
+  held-out Hamiltonians 0.908× / 0.974×, held-out Clifford+T 0.893× /
+  0.959× (16 qubits with CX 905 → 711 ms). Quantum Volume 16, which the
+  windows never win, is about as slow as before (524 → 516 ms with CX):
+  its windows' time is mostly the rotations' greedy scoring, which this
+  does not change. Most of 0.4.22's cost remains.
 - For CZ the pipeline is not a fixed point, as it nearly is for CX: it
   reads the circuit through CX (each CZ as H·CX·H) so that phase folding
   sees parities, then translates it back, and each translation leaves the

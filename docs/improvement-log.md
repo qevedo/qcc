@@ -8,6 +8,89 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-09 — The windows' networks synthesized faster, with the same outputs (0.4.23)
+
+**What.** `core/src/pauli_network.rs`, exact speed-ups of `synthesize_on`,
+which the windowed candidates of 0.4.22 call 12 times per window:
+
+- The Clifford left at the end, synthesized on the chip (`clifford_on`),
+  prices each (row, qubit) pair by counts only: `pair_from` and `gather`
+  write to a `Sink`, either the gate list or `Counts` (CXs, gates), and the
+  winner's gates are made once, by the same steps, after the pricing. The
+  local Cliffords (`to_z`, `to_x`) are a `Locals` of up to two gates in
+  place instead of a `Vec`, and `steiner_tree` returns a `Tree` of byte
+  arrays instead of two `Vec`s (and used three more inside).
+- A tighter exact lower bound per image (`gathering_bound`): gathering an
+  image onto `t` costs at least one CX on each tree qubit but the root, and
+  the tree holds the image's qubits and a path to the farthest of them, so
+  at least max(its qubits beyond `t`, that distance). The rows are still
+  priced in the order of the lower of the two images' bounds and stop as
+  before; within a row, `pair_within` skips an image whose bound is above
+  the best so far, or the second image if its bound is above the first's
+  CXs, since neither could then be chosen.
+- The rotations' commuting layers (`layers`) are worked out again only
+  when a rotation leaves the window: a Clifford conjugating two Paulis
+  never changes whether they commute, so the gates emitted in between
+  leave them as they were (a `debug_assert` checks it every step).
+- The unbounded tail (the tests' reference) now prices from the gate lists
+  as before, so `the_bounded_tail_chooses_as_pricing_every_row` compares
+  the counting and both bounds against the old way. New test:
+  `pricing_by_counts_and_bounds_agrees_with_the_gates` (counts equal the
+  gate lists' on every row, qubit and image of random Cliffords on four
+  chips; the bound never above the CXs, tighter than counting qubits on
+  more than 5% of them, and met on some). Mutations caught: the bound
+  plus one, a `Counts` that skips √X gates, the second image's limit one
+  lower (the bounded-tail test), layers not recomputed after a removal
+  (four equivalence tests).
+
+**Why.** Next item 1: 0.4.22's windows made the chip rows 1.95× (CX) and
+1.63× (CZ) as slow. A profile of one compilation (a throwaway
+`core/examples/` driver on the dumped core input, timers in `windowed`)
+put 97% of the windowed candidates' CPU time in the windows' networks and
+3% in their routings; of the networks, the final Clifford on the chip was
+53% on Clifford+T-16 (pricing pairs at about 55 000 instructions each,
+most of it allocations for gate lists it threw away) and the rotations'
+greedy most of the rest. Exact changes were chosen because each cheaper
+search tried in the 0.4.22 run (fewer routings, trials or layouts) lost a
+benchmark row, and these can be checked byte for byte.
+
+**Measured** (4-vCPU Xeon VM; old 0.4.22 wheel against the new wheel, two
+worker processes, interleaved, one warm-up then medians of 5; outputs
+hashed). All 100 compilations byte for byte the same: the 32 chip rows of
+`device.py` and the 68 held-out ones (44 Hamiltonians, 24 Clifford+T),
+CX and CZ. Time, geometric means: chip rows 0.938× (CX, 3.91 → 3.48 s
+summed) and 0.956× (CZ, 7.84 → 7.34 s); held-out Hamiltonians 0.908×
+(12.53 → 10.93 s) and 0.974× (34.28 → 33.19 s); held-out Clifford+T
+0.893× (4.29 → 3.66 s) and 0.959× (6.12 → 5.80 s). Largest: held-out
+Hamiltonian 16 qubits (seed 1608) with CX 1601 → 1272 ms, Clifford+T-16
+(seed 6607) with CX 905 → 711 ms, benchmark Hamiltonian-16 1762 → 1482 ms
+(CX) and 4011 → 3634 ms (CZ), Clifford+T-16 681 → 607 ms (CX). Quantum
+Volume 16 with CX 524 → 516 ms. Rows that read above 1.04× at 5
+repetitions were rerun at 11: all 0.97–0.99× but the CZ Heisenberg-8
+chain (1.04×, 22 ms, routed without SWAPs, a path this does not touch).
+Instructions on one Clifford+T-16 compilation with CX (callgrind, all
+threads): 28.43 G → 23.53 G after the counting, the trees and the layers;
+single-core time of the same driver 2.21 → 1.78 s with the bounds too
+(QV-16 1.75 → 1.67 s). `device.py` rerun in full: every count the same,
+median times 91 → 84 ms (CX), 157 → 152 ms (CZ). `check.py` passes;
+core 136 tests, Python 219, the WebAssembly build.
+
+**Learned.** The windows' cost is the network synthesis itself, not the
+routings or the candidates' optimization; a branch-and-bound across the
+8 windowed candidates (stop one once its partial estimate exceeds the
+second-best finished one) would save nothing, since all 8 start at once
+on 4 cores and finish within 10% of each other (simulated on the
+per-window timeline). The distance-aware bound alone, applied to the
+pair's order, cut only 9% of pricings (163 084 → 147 824 on
+Clifford+T-16); skipping single images within a row did more. Quantum
+Volume's windows are mostly the rotations' greedy (`changes_on`), which
+was already tuned by earlier runs.
+
+**Next.** The rotations' greedy for windows (Quantum Volume, 0.67 s for
+nothing), a gate on circuits whose windows never win, and the remaining
+pricings in the chip tail (memo of a row's pricing while its images and
+the qubits its trees read stay the same).
+
 ## 2026-12-07 — Windows on a chip: routed or synthesized, window by window (0.4.22)
 
 **What.** `core/src/device.rs`: `windowed_on_chip`, one more group of
