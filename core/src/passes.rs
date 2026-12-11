@@ -724,13 +724,67 @@ pub fn run_passes(
 ///
 /// Every two-qubit gate of the result acts on two qubits that some gate of
 /// the input acts on together, so that an input already routed for a device
-/// stays routed: this is what the Qiskit plugin needs.
+/// stays routed: this is what the Qiskit plugin needs. The result is then
+/// optimized again while that makes it cheaper ([`settled`]).
 pub fn compile(
     instructions: Vec<Instruction>,
     native: impl IntoIterator<Item = String>,
 ) -> Result<Vec<Instruction>, String> {
     let native: Vec<String> = native.into_iter().collect();
-    on_the_same_pairs(&instructions, &native, &SynthesisCache::new())
+    let cache = SynthesisCache::new();
+    let out = on_the_same_pairs(&instructions, &native, &cache)?;
+    if !settles(&native) {
+        return Ok(out);
+    }
+    settled(out, |out| on_the_same_pairs(out, &native, &cache))
+}
+
+/// Whether results for `native` are settled ([`settled`]): only where
+/// [`until_fixed_point`] runs no rounds, for CX itself. For CZ-like gates
+/// the rounds have already run the pipeline until it stopped shrinking, and
+/// settling found little more (on the chip, 4 gates of the 8-qubit
+/// Hamiltonian over the 16 benchmark rows) for 1.12× the time.
+pub(crate) fn settles(native: &[String]) -> bool {
+    through_cx(native).is_none()
+}
+
+/// How many times at most [`settled`] optimizes a result again. On the
+/// benchmarks the second time never found anything the first had not.
+const MAX_SETTLING: usize = 4;
+
+/// `out`, a final result, optimized again by `again` while that makes it
+/// strictly cheaper (two-qubit gates first), at most [`MAX_SETTLING`] times:
+/// never costlier than `out`.
+///
+/// The pipeline is not a fixed point of itself. Its last passes (moving
+/// single-qubit gates through CX-like gates, carrying gates between blocks,
+/// Pauli and rotation pairs) leave runs and blocks in places the passes
+/// before them did not see, and a second run finds more: inside Qiskit (the
+/// plugin, which runs [`compile`] on Qiskit's routed circuit), 16-qubit
+/// Quantum Volume on the heavy-hex chip with CX went from 3203 gates to 3164,
+/// below Qiskit's own optimization (3182), and the Heisenberg chain from 625
+/// to 613; on the chip with QCC alone, the 16-qubit Hamiltonian from 1959
+/// to 1953. Over the 34 held-out chip compilations with CX it removed 5
+/// CXs and 43 gates in all (19 got cheaper), and none got costlier. For CX the rounds
+/// of [`until_fixed_point`] never ran (a second run never removed a CX
+/// all-to-all, where it saves about one gate in 2700: not worth a third
+/// more time there, so all-to-all results are not settled). Only results
+/// for CX are settled ([`settles`]).
+///
+/// It costs one or two more runs of the pipeline, on one circuit: on a
+/// chip only the cheapest candidate is settled, not each of them.
+pub(crate) fn settled(
+    mut out: Vec<Instruction>,
+    mut again: impl FnMut(&[Instruction]) -> Result<Vec<Instruction>, String>,
+) -> Result<Vec<Instruction>, String> {
+    for _ in 0..MAX_SETTLING {
+        let next = again(&out)?;
+        if cost(&next) >= cost(&out) {
+            break;
+        }
+        out = next;
+    }
+    Ok(out)
 }
 
 /// [`compile`] on borrowed instructions, as device compilation runs it on the
@@ -1360,10 +1414,17 @@ mod tests {
                 );
                 assert!(cost(&out) <= cost(&once), "{device:?}");
                 // Without rounds, the first pipeline's result with rotation
-                // pairs once (`with_rotation_pairs`), and nothing else.
+                // pairs once (`with_rotation_pairs`), and nothing else; then
+                // `compile` settles it (`settled`), with nothing else either.
+                // With rounds, `compile` is the rounds' result alone.
+                let first = on_the_same_pairs(&circuit, &native, &fresh()).unwrap();
                 if through_cx(&native).is_none() {
                     let bases = crate::one_qubit::bases_for(&native.iter().cloned().collect());
-                    assert_eq!(out, with_rotation_pairs(once.clone(), &bases));
+                    assert_eq!(first, with_rotation_pairs(once.clone(), &bases));
+                    let again = |c: &[Instruction]| on_the_same_pairs(c, &native, &fresh());
+                    assert_eq!(out, settled(first, again).unwrap());
+                } else {
+                    assert_eq!(out, first);
                 }
                 cheaper += usize::from(cost(&out) < cost(&once));
             }
@@ -1371,6 +1432,76 @@ mod tests {
                 assert!(cheaper > 0, "{device:?}: no circuit got cheaper");
             }
         }
+    }
+
+    #[test]
+    fn settling_keeps_the_unitary_and_the_pairs_and_only_takes_cheaper_runs() {
+        // `compile` optimizes its result again while that is strictly
+        // cheaper (`settled`). The result must keep the circuit and its
+        // pairs, never cost more than one run, and for CX, where there are
+        // no rounds, some of these circuits must get cheaper (else the
+        // settling would be vacuous here).
+        let native = natives(&["rz", "sx", "x", "cx"]);
+        let mut rng = Rng::new(23);
+        let mut cheaper = 0;
+        for _ in 0..40 {
+            let circuit = random_circuit(&mut rng, 4, 40);
+            let once = on_the_same_pairs(&circuit, &native, &fresh()).unwrap();
+            let out = compile(circuit.clone(), native.clone()).unwrap();
+            assert!(dense_equal_up_to_phase(
+                &circuit_unitary(&out, 4),
+                &circuit_unitary(&circuit, 4),
+                1e-8
+            ));
+            let pair = |i: &Instruction| {
+                let mut p = [i.qubits[0], i.qubits[1]];
+                p.sort();
+                p
+            };
+            let pairs: HashSet<[usize; 2]> = circuit
+                .iter()
+                .filter(|i| i.qubits.len() == 2)
+                .map(pair)
+                .collect();
+            assert!(
+                out.iter()
+                    .filter(|i| i.qubits.len() == 2)
+                    .all(|i| pairs.contains(&pair(i)))
+            );
+            assert!(cost(&out) <= cost(&once));
+            cheaper += usize::from(cost(&out) < cost(&once));
+        }
+        assert!(cheaper > 0, "no circuit got cheaper");
+    }
+
+    #[test]
+    fn settling_stops_at_the_first_run_that_is_not_cheaper() {
+        // Runs that shrink a circuit by one gate twice, then grow it: two
+        // runs are kept, the third is refused and ends the settling, and
+        // the fourth is never made.
+        let gate = |q: usize| Instruction::gate("x", [q], Vec::<f64>::new());
+        let start: Vec<Instruction> = (0..5).map(gate).collect();
+        let mut runs = 0;
+        let out = settled(start, |c| {
+            runs += 1;
+            Ok(if runs <= 2 {
+                c[1..].to_vec()
+            } else {
+                c.iter().cloned().chain([gate(9)]).collect()
+            })
+        })
+        .unwrap();
+        assert_eq!(out.len(), 3);
+        assert_eq!(runs, 3);
+        // At most MAX_SETTLING runs, even if each is cheaper.
+        let start: Vec<Instruction> = (0..20).map(gate).collect();
+        let mut runs = 0;
+        let out = settled(start, |c| {
+            runs += 1;
+            Ok(c[1..].to_vec())
+        })
+        .unwrap();
+        assert_eq!((runs, out.len()), (MAX_SETTLING, 20 - MAX_SETTLING));
     }
 
     #[test]

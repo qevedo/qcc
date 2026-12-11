@@ -8,6 +8,72 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-11 — Results for CX optimized again while that is cheaper (0.4.24)
+
+**What.** `core/src/passes.rs`: `settled` runs a final result through the
+pipeline again while that makes it strictly cheaper (two-qubit gates
+first), at most `MAX_SETTLING` = 4 times; `settles` limits it to CX, where
+`until_fixed_point` runs no rounds. `compile` (on the same pairs, the
+Qiskit plugin's entry) settles its result with `on_the_same_pairs`, and
+`core/src/device.rs` settles the chip's cheapest candidate with
+`on_physical_qubits` (only the winner, not every candidate). All-to-all
+results (`compile_relabelling`) are not settled. Tests:
+`settling_keeps_the_unitary_and_the_pairs_and_only_takes_cheaper_runs`
+(40 random 4-qubit circuits with CX: unitary, pairs, never costlier than
+one run, some strictly cheaper; fails with settling removed),
+`settling_stops_at_the_first_run_that_is_not_cheaper` (the loop's stop
+and its limit), and `repeated_rounds_…` now states that CX results are
+the first run's settled and CZ results the rounds' alone.
+
+**Why.** The plugin's table had one row where Qiskit + QCC left more gates
+than Qiskit alone: 16-qubit Quantum Volume with CX, 3203 against 3182.
+Running QCC's optimization once more on the plugin's output gave 3164,
+and on QCC's own chip outputs it removed 1–6 gates on 8 of 16 CX rows: the
+pipeline's last passes (shifting single-qubit gates through CXs, carrying,
+Pauli and rotation pairs) leave runs and blocks that the passes before
+them never saw. The 2026-11-03 run had dropped CX rounds after measuring
+them all-to-all only (1–4 gates). This was a measured weakness checkable
+end to end today, and never worse by construction; the Next list's top
+item (the windows' time) had no exact lever left (see Learned).
+
+**Measured** (4-vCPU Xeon VM, Qiskit 2.6.0). `plugin.py` in full: CX 8 of
+16 rows cheaper, 10876 → 10810 gates and 5065 → 5064 CXs (QV-16 3203 →
+3164, QV-8 560 → 554, Heisenberg 297 → 293 and 625 → 613, adder-16 398 →
+397, Clifford+T-16 1200 → 1198, Hamiltonian 425 → 424 CXs at 8 and 1982 →
+1980 gates at 16); geometric mean of all gates over Qiskit 0.839× →
+0.836×. `device.py` in full: CX 8 of 16 rows cheaper, 10021 → 10001 gates
+(QAOA-8 233 → 231, Heisenberg 267 → 263 and 559 → 555, adder-16 348 →
+347, Clifford+T 457 → 456 and 1242 → 1241, Hamiltonian 430 → 429 and
+1959 → 1953), all gates 0.786× → 0.784× of Qiskit. `heldout.py` with CX:
+Hamiltonians 10036 / 20313 → 10031 / 20284, Clifford+T 4356 / 8873 →
+4356 / 8859 (19 of 34 cheaper). `small.py` circuits on the chip with CX:
+1068 / 3401 → 1067 / 3386 (6 of 30 cheaper). None costlier anywhere;
+every output state-checked; CZ and all-to-all outputs byte for byte the
+same (hashes of the paired run). Time, old 0.4.23 wheel against the new
+one, two workers interleaved, one warm-up then medians of 5 (3 for the
+held-out): chip CX 1.085× and 1.180× in two runs an hour apart (same CX
+code; summed 3.67 → 3.84 s and 3.77 → 4.24 s; Heisenberg-8 6.0 → 8.5 ms,
+GHZ 0.5 → 0.7 ms), plugin CX 1.253× and 1.266× (0.45 → 0.63 s summed),
+held-out CX 1.034× (18.9 → 19.3 s), small chip CX 1.065×; chip CZ 0.991×,
+plugin CZ 1.015× after `settles`. `check.py` passes; core 138 tests,
+Python 219, the WebAssembly build.
+
+**Learned.** Settling CZ too found 4 gates on the chip rows (Hamiltonian-8
+730 → 726) and 5 of 34 held-out compilations, for 1.12× the chip CZ time:
+dropped. All-to-all settling: 19 gates over 48 compilations for about 1.3×
+the time: dropped. Resynthesizing only blocks that save CXs, as Qiskit's
+`ConsolidateBlocks` does, lost badly as a replacement (all-to-all QV-32
+9034 → 11638 gates), though Qiskit's consolidation followed by QCC reaches
+3032 gates on the plugin's QV-16. A 4.5% drop on chip CZ QFT-16 (1421 →
+1357) seen through Qiskit's pass manager came from another gate order,
+not another round. On the windows (Next 1 before this run): 3034 logged
+windows showed no rotations-per-CX threshold and no early stop on the
+first trials that loses no window win while saving more than 5–9% of the
+networks' time.
+
+**Next.** Block consolidation as a candidate (the 3032), gate order as a
+candidate on CZ, then the windows' time.
+
 ## 2026-12-09 — The windows' networks synthesized faster, with the same outputs (0.4.23)
 
 **What.** `core/src/pauli_network.rs`, exact speed-ups of `synthesize_on`,

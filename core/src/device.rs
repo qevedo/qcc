@@ -14,7 +14,7 @@ use crate::linalg::{M2, equal_up_to_phase4, kron};
 use crate::lower::{Lowering, SynthesisCache};
 use crate::passes::{
     Last, commutative_cancellation, lowered_to_cx, merge_single_qubit_runs, network_trials,
-    on_the_same_pairs, with_and_without_network,
+    on_the_same_pairs, settled, settles, with_and_without_network,
 };
 use crate::pauli_network::{
     TreeCosts, dense_in_cx, merge_rotations, non_clifford_rotations, placement, promising_on_chip,
@@ -283,7 +283,17 @@ fn compile_with(
             best = Some(candidate);
         }
     }
-    Ok(best.expect("a candidate"))
+    // The cheapest optimized again while that makes it cheaper (`settled`):
+    // the pipeline's last passes leave work for another run of it (the
+    // 16-qubit Hamiltonian with CX, 1959 → 1953 gates). Only the winner, as
+    // settling every candidate would multiply its cost by the candidates.
+    let mut best = best.expect("a candidate");
+    if settles(&native) {
+        best.instructions = settled(best.instructions, |out| {
+            on_physical_qubits(out, &native, device, &cache)
+        })?;
+    }
+    Ok(best)
 }
 
 /// A Pauli network synthesized on the chip's pairs, as a routed candidate:

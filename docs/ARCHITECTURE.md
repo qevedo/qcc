@@ -53,7 +53,14 @@ result, without relabelling or new pairs, while that gets cheaper (at most
 eight rounds; `until_fixed_point` in `core/src/passes.rs`): each translation
 back from CX leaves single-qubit gates where the next reading through CX
 finds more to fold. On the heavy-hex chip with CZ it took the 16-qubit
-Hamiltonian from 1379 CZs and 5372 gates to 1292 and 4572.
+Hamiltonian from 1379 CZs and 5372 gates to 1292 and 4572. For CX there
+are no such rounds; instead a final result on fixed pairs (the chip's
+cheapest candidate, and `compile`, which the Qiskit plugin runs) is
+optimized again by the whole same-pairs pipeline while that gets strictly
+cheaper, at most four times (`settled` in `core/src/passes.rs`): the
+pipeline's last passes leave runs and blocks a second run finds (inside
+Qiskit, 16-qubit Quantum Volume 3203 → 3164 gates). All-to-all results are
+not settled: there it saved about one gate in 2700.
 
 1. **ElideSwaps** (`passes/permutation.py`; `core/src/permutation.rs`):
    removes SWAP gates by relabelling the qubits of everything after them, as
@@ -378,7 +385,7 @@ physical qubit each logical qubit starts and ends. A circuit whose two-qubit
 gates already act on coupled pairs keeps its layout. On a 19-qubit
 heavy-hex chip (`benchmarks/compilation/device.py`) this uses 15–17% fewer
 two-qubit gates than Qiskit's level 3 (0.845× with CX, 0.827× with CZ), and
-21% fewer gates in all (0.786×, 0.790×).
+21% fewer gates in all (0.784×, 0.790×).
 
 Still to come: technology-specific constraints from `DeviceSpec.gate_rules`,
 and error rates in the layout.

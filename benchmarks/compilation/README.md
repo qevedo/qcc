@@ -32,7 +32,7 @@ qubits, seeds 100n + 7 and 100n + 8) onto the chip of `device.py` and checks
 them; the held-out totals of the chip network changes below come from it
 (0.4.17: 10068 CNOTs with CX, 9963 CZs with CZ). With `--family clifford_t`
 it compiles 12 held-out random Clifford+T circuits (6–16 qubits) instead
-(0.4.19: 4645 CNOTs, 4378 CZs; 0.4.20: 4631, 4372; 0.4.22: 4356, 4167). `small.py` compiles 30
+(0.4.19: 4645 CNOTs, 4378 CZs; 0.4.20: 4631, 4372; 0.4.22: 4356, 4167; 0.4.24: 4356 CNOTs and 8859 gates in all, from 8873). `small.py` compiles 30
 held-out circuits of 3 to 6 qubits, all-to-all or on the chip, with QCC and
 Qiskit (see Small circuits, below).
 
@@ -349,12 +349,26 @@ chip, with and without it, and checks every output's state
 
 | gates | two-qubit gates | all gates |
 |---|---|---|
-| {rz, sx, x, cx} | 0.969× | 0.839× |
+| {rz, sx, x, cx} | 0.969× | 0.836× |
 | {rz, sx, x, cz} | 0.929× | 0.830× |
 
 - With CX, QCC removes 16% of the gates and 3% of the two-qubit gates (the
-  16-qubit QFT: 1324 → 516 gates; the adder: 180 → 157 two-qubit gates);
-  Quantum Volume gets up to 1% more single-qubit gates.
+  16-qubit QFT: 1324 → 516 gates; the adder: 180 → 157 two-qubit gates).
+  Until 0.4.23 Quantum Volume at 16 qubits got more gates than with
+  Qiskit's own optimization (3203 against 3182). QCC's pipeline is not a
+  fixed point of itself: its last passes (single-qubit gates moved through
+  CXs, gates carried between blocks, Pauli and rotation pairs) leave runs
+  and blocks that a second run finds. Since 0.4.24 a result for CX is
+  optimized again while that makes it strictly cheaper, at most four times
+  (`settled` in `core/src/passes.rs`): Quantum Volume 3203 → 3164 gates
+  (Qiskit 3182) and 560 → 554 at 8 qubits, the Heisenberg chain 625 → 613
+  and 297 → 293, the 8-qubit Hamiltonian 425 → 424 CXs; 8 of the 16 rows
+  got cheaper, none costlier. It costs one or two more runs of the
+  pipeline: 1.25× and 1.27× the plugin's time with CX in two paired runs
+  (old against new wheel, interleaved, medians of 5; 0.46 → 0.63 s summed
+  over the 16 rows). For CZ, whose results already go through rounds of
+  the pipeline until it stops shrinking (below), settling found 1 gate
+  over the 16 rows for 1.17× the time, and is not done.
 - With CZ, QCC removes 17% of the gates and 7% of the two-qubit gates
   (the 16-qubit QFT: 380 → 348 CZs, 2022 → 1244 gates; the 16-qubit
   Hamiltonian: 1477 → 1294 CZs), and 15–16% of the gates on the Heisenberg
@@ -372,25 +386,34 @@ heavy-hex chip with QCC alone (`compile_circuit` with the chip's couplings:
 it optimizes, lays out, routes and optimizes again; see
 `docs/ARCHITECTURE.md`), with Qiskit at level 3, and with Qiskit using QCC as
 its optimization stage, and checks every output's state
-(`results/device.csv`; last run for 0.4.23, on a 4-vCPU Xeon VM). Geometric means over
+(`results/device.csv`; last run for 0.4.24, on a 4-vCPU Xeon VM). Geometric means over
 Qiskit's level 3:
 
 | gates | compiler | two-qubit gates | all gates | median time |
 |---|---|---|---|---|
-| {rz, sx, x, cx} | QCC | 0.845× | 0.786× | 84 ms |
-|  | Qiskit + QCC | 0.969× | 0.839× | 24 ms |
-| {rz, sx, x, cz} | QCC | 0.827× | 0.790× | 152 ms |
-|  | Qiskit + QCC | 0.929× | 0.830× | 80 ms |
+| {rz, sx, x, cx} | QCC | 0.845× | 0.784× | 95 ms |
+|  | Qiskit + QCC | 0.969× | 0.836× | 34 ms |
+| {rz, sx, x, cz} | QCC | 0.827× | 0.790× | 181 ms |
+|  | Qiskit + QCC | 0.929× | 0.830× | 86 ms |
 
-Qiskit's own median in the same run: 28 ms with CX, 21 ms with CZ (29 and
-30 ms in the 0.4.22 run, 20 and 30 ms in the 0.4.19 run: medians of single
+Qiskit's own median in the same run: 34 ms with CX, 35 ms with CZ (28 and
+21 ms in the 0.4.23 run, 29 and 30 ms in the 0.4.22 run, 20 and 30 ms in the 0.4.19 run: medians of single
 compilations move this much between runs on this VM). QCC's medians rose
 with 0.4.19, which tries a network on the small rows too, and again with
 0.4.22, which tries windows on every row with a rotation that needs SWAPs
 (below), and fell a little with 0.4.23, which synthesizes the windows'
-networks faster with the same outputs. The 16-qubit Hamiltonian, the
-slowest row, took 1.41 s with CX and 3.76 s with CZ in this run (Qiskit
-0.09 and 0.12 s).
+networks faster with the same outputs. 0.4.24 optimizes the cheapest
+result for CX again while that makes it cheaper (`settled`, see "Inside
+Qiskit"): 8 of the 16 CX rows have 1–6 gates fewer (the Heisenberg chain
+267 → 263 and 559 → 555, the 16-qubit Hamiltonian 1959 → 1953), none
+more, for 1.09× and 1.18× the time with CX in two paired runs (geometric
+means, medians of 5; the Heisenberg chains, routed without SWAPs, 6 → 9
+ms); on the 34 held-out CX compilations of `heldout.py` 19 got cheaper
+(Hamiltonians 10036 / 20313 → 10031 / 20284, Clifford+T 4356 / 8873 →
+4356 / 8859), none costlier, for 1.03× the time. CZ rows are as before.
+This whole run was slower than the last (Qiskit's median above). The
+16-qubit Hamiltonian, the slowest row, took 1.62 s with CX and 4.45 s
+with CZ in this run (Qiskit 0.13 and 0.12 s).
 
 Two-qubit gates / all gates with CX:
 
@@ -398,20 +421,20 @@ Two-qubit gates / all gates with CX:
 |---|---|---|---|---|
 | QFT | 8 | 80 / 132 | 102 / 188 | 92 / 144 |
 |  | 16 | 353 / 520 | 356 / 1324 | 348 / 516 |
-| QAOA | 8 | 86 / 233 | 97 / 232 | 95 / 207 |
+| QAOA | 8 | 86 / 231 | 97 / 232 | 95 / 207 |
 |  | 16 | 178 / 397 | 187 / 445 | 183 / 402 |
 | Quantum Volume | 8 | 111 / 515 | 108 / 575 | 108 / 560 |
-|  | 16 | 783 / 2781 | 828 / 3182 | 828 / 3203 |
+|  | 16 | 783 / 2781 | 828 / 3182 | 828 / 3164 |
 | GHZ | 8 | 7 / 10 | 7 / 10 | 7 / 10 |
 |  | 16 | 15 / 18 | 15 / 18 | 15 / 18 |
-| Heisenberg | 8 | 84 / 267 | 84 / 356 | 84 / 297 |
-|  | 16 | 180 / 559 | 180 / 760 | 180 / 625 |
+| Heisenberg | 8 | 84 / 263 | 84 / 356 | 84 / 293 |
+|  | 16 | 180 / 555 | 180 / 760 | 180 / 613 |
 | Adder | 8 | 55 / 153 | 72 / 184 | 59 / 157 |
-|  | 16 | 133 / 348 | 180 / 452 | 157 / 398 |
-| Clifford+T | 8 | 175 / 457 | 249 / 546 | 249 / 475 |
-|  | 16 | 693 / 1242 | 774 / 1394 | 772 / 1200 |
-| Hamiltonian | 8 | 186 / 430 | 425 / 867 | 425 / 682 |
-|  | 16 | 1006 / 1959 | 1463 / 2348 | 1463 / 1982 |
+|  | 16 | 133 / 347 | 180 / 452 | 157 / 397 |
+| Clifford+T | 8 | 175 / 456 | 249 / 546 | 249 / 475 |
+|  | 16 | 693 / 1241 | 774 / 1394 | 772 / 1198 |
+| Hamiltonian | 8 | 186 / 429 | 425 / 867 | 424 / 682 |
+|  | 16 | 1006 / 1953 | 1463 / 2348 | 1463 / 1980 |
 
 - QCC's own layout and routing do better than Qiskit's on the adder (133
   CNOTs against 180) and Clifford+T, and as well on the rest, give or take a
