@@ -725,18 +725,56 @@ pub fn run_passes(
 /// Every two-qubit gate of the result acts on two qubits that some gate of
 /// the input acts on together, so that an input already routed for a device
 /// stays routed: this is what the Qiskit plugin needs. The result is then
-/// optimized again while that makes it cheaper ([`settled`]).
+/// optimized again while that makes it cheaper ([`settled`]). The whole is
+/// also done with aligned three-CX syntheses, and kept if cheaper
+/// ([`beside_aligned`]).
 pub fn compile(
     instructions: Vec<Instruction>,
     native: impl IntoIterator<Item = String>,
 ) -> Result<Vec<Instruction>, String> {
     let native: Vec<String> = native.into_iter().collect();
+    let with = |cache: &SynthesisCache| {
+        let out = on_the_same_pairs(&instructions, &native, cache)?;
+        if !settles(&native) {
+            return Ok(out);
+        }
+        settled(out, |out| on_the_same_pairs(out, &native, cache))
+    };
+    beside_aligned(&native, with, |out| cost(out))
+}
+
+/// Whether a compilation for `native` is also tried with aligned syntheses
+/// ([`beside_aligned`]): when its two-qubit gates are CX-like, whose
+/// three-gate syntheses can run their gates either way round.
+pub(crate) fn aligns(native: &[String]) -> bool {
+    native
+        .iter()
+        .any(|g| ["cx", "cz", "cy", "ch", "ecr"].contains(&g.as_str()))
+}
+
+/// `compile(cache)` with the usual syntheses, then, if [`aligns`] allows and
+/// the usual compilation synthesized a unitary with three two-qubit gates
+/// (else the aligned one would be the same), with a
+/// [`SynthesisCache::aligned`]: the aligned result is kept when it needs no
+/// more two-qubit gates and no more gates in all (by `cost_of`), and
+/// differs; the usual one otherwise, so no circuit gets costlier.
+///
+/// The two run one after the other: each compilation already keeps the
+/// cores busy with its own candidates.
+pub(crate) fn beside_aligned<T: PartialEq>(
+    native: &[String],
+    compile: impl Fn(&SynthesisCache) -> Result<T, String>,
+    cost_of: impl Fn(&T) -> (usize, usize),
+) -> Result<T, String> {
     let cache = SynthesisCache::new();
-    let out = on_the_same_pairs(&instructions, &native, &cache)?;
-    if !settles(&native) {
-        return Ok(out);
+    let usual = compile(&cache)?;
+    if !aligns(native) || !cache.made_three_gate_syntheses() {
+        return Ok(usual);
     }
-    settled(out, |out| on_the_same_pairs(out, &native, &cache))
+    match compile(&SynthesisCache::aligned()) {
+        Ok(aligned) if cheaper(cost_of(&aligned), cost_of(&usual)) => Ok(aligned),
+        _ => Ok(usual),
+    }
 }
 
 /// Whether results for `native` are settled ([`settled`]): only where
@@ -920,23 +958,32 @@ pub enum Relabel {
 /// cheaper result kept: phase folding sees parities through CNOTs, but not
 /// through the single-qubit gates that turn a CZ into one. The result is
 /// then optimized again until it stops shrinking ([`until_fixed_point`]);
-/// those rounds move no state to another wire.
+/// those rounds move no state to another wire. For devices other than CX,
+/// the whole is also done with aligned syntheses ([`beside_aligned`]).
 pub fn compile_relabelling(
     instructions: Vec<Instruction>,
     native: impl IntoIterator<Item = String>,
     relabel: Relabel,
 ) -> Result<(Vec<Instruction>, Vec<usize>), String> {
     let native: Vec<String> = native.into_iter().collect();
-    let cache = SynthesisCache::new();
-    let (out, wires) = best_pipeline(
-        &instructions,
-        &native,
-        relabel,
-        true,
-        Last::first(&native),
-        &cache,
-    )?;
-    Ok((until_fixed_point(out, &native, &cache)?, wires))
+    let with = |cache: &SynthesisCache| {
+        let (out, wires) = best_pipeline(
+            &instructions,
+            &native,
+            relabel,
+            true,
+            Last::first(&native),
+            cache,
+        )?;
+        Ok((until_fixed_point(out, &native, cache)?, wires))
+    };
+    // All-to-all with CX, aligned syntheses changed no result of the
+    // benchmark, the small circuits or the held-out ones, for 1.18× the
+    // time; with CZ the Heisenberg chains lost 9 and 58 gates.
+    if settles(&native) {
+        return with(&SynthesisCache::new());
+    }
+    beside_aligned(&native, with, |(out, _)| cost(out))
 }
 
 /// The cheapest of [`pipeline`], for CX-like devices [`pipeline`] through
@@ -1298,6 +1345,12 @@ fn pipeline(
     Ok((out, wires))
 }
 
+/// Whether a circuit costing `a` needs no more two-qubit gates and no more
+/// gates in all than one costing `b`, and fewer of one of them.
+pub(crate) fn cheaper(a: (usize, usize), b: (usize, usize)) -> bool {
+    no_costlier(a, b) && a != b
+}
+
 /// Whether a circuit costing `(two, all)` needs no more two-qubit gates and
 /// no more gates in all than one costing `(b_two, b_all)`.
 fn no_costlier((two, all): (usize, usize), (b_two, b_all): (usize, usize)) -> bool {
@@ -1416,21 +1469,94 @@ mod tests {
                 // Without rounds, the first pipeline's result with rotation
                 // pairs once (`with_rotation_pairs`), and nothing else; then
                 // `compile` settles it (`settled`), with nothing else either.
-                // With rounds, `compile` is the rounds' result alone.
-                let first = on_the_same_pairs(&circuit, &native, &fresh()).unwrap();
+                // With rounds, the rounds' result alone. Then the same with
+                // aligned syntheses beside it (`beside_aligned`), taken only
+                // if no costlier in either count.
+                let usual = |cache: &SynthesisCache| {
+                    let first = on_the_same_pairs(&circuit, &native, cache).unwrap();
+                    if through_cx(&native).is_some() {
+                        return first;
+                    }
+                    let again = |c: &[Instruction]| on_the_same_pairs(c, &native, cache);
+                    settled(first, again).unwrap()
+                };
                 if through_cx(&native).is_none() {
                     let bases = crate::one_qubit::bases_for(&native.iter().cloned().collect());
+                    let first = on_the_same_pairs(&circuit, &native, &fresh()).unwrap();
                     assert_eq!(first, with_rotation_pairs(once.clone(), &bases));
-                    let again = |c: &[Instruction]| on_the_same_pairs(c, &native, &fresh());
-                    assert_eq!(out, settled(first, again).unwrap());
+                }
+                let (plain, aligned) = (usual(&fresh()), usual(&SynthesisCache::aligned()));
+                if super::cheaper(cost(&aligned), cost(&plain)) {
+                    assert_eq!(out, aligned);
                 } else {
-                    assert_eq!(out, first);
+                    assert_eq!(out, plain);
                 }
                 cheaper += usize::from(cost(&out) < cost(&once));
             }
             if through_cx(&native).is_some() {
                 assert!(cheaper > 0, "{device:?}: no circuit got cheaper");
             }
+        }
+    }
+
+    /// Heisenberg-like layers on a line of `n` qubits: each pair's XX, YY
+    /// and ZZ terms at random angles (a block needing three CXs), with
+    /// random single-qubit gates between layers.
+    fn exchange_layers(rng: &mut Rng, n: usize, layers: usize) -> Vec<Instruction> {
+        let mut out = Vec::new();
+        for layer in 0..layers {
+            for q in (layer % 2..n - 1).step_by(2) {
+                for name in ["rxx", "ryy", "rzz"] {
+                    out.push(Instruction::gate(name, [q, q + 1], [rng.range(-1.5, 1.5)]));
+                }
+            }
+            for q in 0..n {
+                let params = [
+                    rng.range(-3.0, 3.0),
+                    rng.range(-3.0, 3.0),
+                    rng.range(-3.0, 3.0),
+                ];
+                out.push(Instruction::gate("u3", [q], params));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn aligned_syntheses_are_a_candidate_that_never_costs_more() {
+        // `compile` also compiles with aligned three-CX syntheses
+        // (`beside_aligned`) and keeps that only if cheaper: the result
+        // must keep the circuit and its pairs, never cost more than the
+        // usual compilation, and on some of these circuits (three-CX
+        // blocks, as in Heisenberg chains) be strictly cheaper.
+        for device in [&["rz", "sx", "x", "cx"], &["rz", "sx", "x", "cz"]] {
+            let native = natives(device);
+            let mut rng = Rng::new(41);
+            let mut cheaper = 0;
+            for _ in 0..12 {
+                let circuit = exchange_layers(&mut rng, 4, 4);
+                let out = compile(circuit.clone(), native.clone()).unwrap();
+                assert!(dense_equal_up_to_phase(
+                    &circuit_unitary(&out, 4),
+                    &circuit_unitary(&circuit, 4),
+                    1e-8
+                ));
+                assert!(
+                    out.iter()
+                        .filter(|i| i.qubits.len() == 2)
+                        .all(|i| i.qubits[0].abs_diff(i.qubits[1]) == 1)
+                );
+                let cache = fresh();
+                let mut usual = on_the_same_pairs(&circuit, &native, &cache).unwrap();
+                if settles(&native) {
+                    let again = |c: &[Instruction]| on_the_same_pairs(c, &native, &cache);
+                    usual = settled(usual, again).unwrap();
+                }
+                assert!(cache.made_three_gate_syntheses());
+                assert!(no_costlier(cost(&out), cost(&usual)), "{device:?}");
+                cheaper += usize::from(cost(&out) != cost(&usual));
+            }
+            assert!(cheaper > 0, "{device:?}: no circuit got cheaper");
         }
     }
 

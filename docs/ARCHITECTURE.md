@@ -62,6 +62,21 @@ pipeline's last passes leave runs and blocks a second run finds (inside
 Qiskit, 16-qubit Quantum Volume 3203 → 3164 gates). All-to-all results are
 not settled: there it saved about one gate in 2700.
 
+A compilation can also be done a second time with aligned three-CX
+syntheses (`SynthesisCache::aligned` in `core/src/lower.rs`,
+`TwoQubitSynth::aligned` in `core/src/two_qubit.rs`): every generic
+two-qubit block is synthesized with its three CXs on the same control when
+that costs no more, as Qiskit's decomposer does, instead of turning the
+middle one around. Z rotations then pass every CX of the block on the
+control side and X rotations on the target side, which the later passes
+and routed SWAPs exploit. The second result is kept only if it needs no
+more of either count (`beside_aligned` in `core/src/passes.rs`), and the
+second compilation runs only where the first synthesized a three-gate
+block: in `compile` (the Qiskit plugin), all-to-all for devices other
+than CX, and on a chip when the circuit on logical qubits needed one.
+Inside Qiskit with CX, 16-qubit Quantum Volume went 3164 → 3002 gates;
+on the chip with QCC alone 783 → 735 CXs.
+
 1. **ElideSwaps** (`passes/permutation.py`; `core/src/permutation.rs`):
    removes SWAP gates by relabelling the qubits of everything after them, as
    Qiskit's `ElidePermutations` does. That leaves qubits' states on other
@@ -383,9 +398,9 @@ The result is a circuit on a register `q` of the device's qubits;
 `Circuit.initial_layout` and `Circuit.output_permutation` say on which
 physical qubit each logical qubit starts and ends. A circuit whose two-qubit
 gates already act on coupled pairs keeps its layout. On a 19-qubit
-heavy-hex chip (`benchmarks/compilation/device.py`) this uses 15–17% fewer
-two-qubit gates than Qiskit's level 3 (0.845× with CX, 0.827× with CZ), and
-21% fewer gates in all (0.784×, 0.790×).
+heavy-hex chip (`benchmarks/compilation/device.py`) this uses 16–17% fewer
+two-qubit gates than Qiskit's level 3 (0.842× with CX, 0.827× with CZ), and
+21–22% fewer gates in all (0.781×, 0.789×).
 
 Still to come: technology-specific constraints from `DeviceSpec.gate_rules`,
 and error rates in the layout.

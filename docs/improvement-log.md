@@ -8,6 +8,76 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-13 — Aligned three-CX syntheses as a second compilation (0.4.25)
+
+**What.** `core/src/two_qubit.rs`: `TwoQubitSynth::aligned` puts two more
+three-CX templates first among `cx_templates`' variants, CX; Rz_t(2b),
+SX_c; CX; SX_c·Rz_c(π/2 − 2a), Rz_t(−2c); CX with every CX on the same
+control (each way round), five single-qubit gates inside like Vatan and
+Williams' form (arXiv:quant-ph/0308006) that QCC used alone, whose middle
+CX is turned around. `core/src/lower.rs`: `SynthesisCache::aligned` makes
+every lowering sharing it synthesize that way (including the prefetch
+threads, `TwoQubitSynth::like`), and every cache records whether any
+synthesis needed three two-qubit gates (`made_three_gate_syntheses`).
+`core/src/passes.rs`: `beside_aligned` compiles with the usual cache, then,
+for CX-like devices and only if a three-gate synthesis was made (else the
+second would be identical), again with an aligned cache, keeping the
+aligned result only if `cheaper` (no costlier in either count, cheaper in
+one). `compile` (the Qiskit plugin) uses it; `compile_relabelling` (all
+to all) only for devices other than CX. `core/src/device.rs`:
+`compile_for_device` compiles a second time when the logical pipelines
+made a three-gate synthesis (`compile_with` now returns that flag).
+Tests: `aligned_templates_reach_their_points` (500 random Weyl points),
+`aligned_syntheses_are_exact_and_no_costlier` (CX, CZ, CY, CH, ECR; both
+objectives; CX, CZ and ECR align all 200),
+`aligned_syntheses_are_a_candidate_that_never_costs_more` (Heisenberg-like
+layers on 4 qubits, CX and CZ: equivalent, coupled, never costlier than the
+usual compilation, some cheaper; fails when the aligned result is never
+taken), and `repeated_rounds_…` now states the composition exactly.
+
+**Why.** Next 1 was Qiskit's block consolidation as a candidate (plugin
+QV-16: 3032 gates through Qiskit's `ConsolidateBlocks` + `UnitarySynthesis`,
+3164 with QCC alone). Built in Rust it reached only 3162 (Heisenberg-16:
+610 against 556). Both syntheses have the same counts in isolation; turning
+the middle CX of each of Qiskit's three-CX blocks around gave 624 instead
+of 556, so the gain was the orientation: with every CX of a block on the
+same control, Z rotations pass all of them on one side and X rotations on
+the other, which the later passes (shifts through CXs, Pauli and rotation
+pairs) and SWAPs routed next to the block exploit. As the only form it was
+mixed (QFT-16 on the chip 520 → 591 gates, most CZ rows worse), hence a
+second compilation, never worse.
+
+**Measured** (4-vCPU Xeon VM, Qiskit 2.6.0). `device.py` and `plugin.py`
+in full: 12 chip-table rows and 8 plugin rows cheaper, none costlier,
+Qiskit's rows identical. Plugin CX QV-16 3164 → 3002 gates (Qiskit alone
+3182), QV-8 554 → 542, Heisenberg 613 → 537 and 293 → 261; plugin CZ QV
+4259 → 4198 and 698 → 683, adder-8 56 / 231 → 54 / 224, QFT-16 1244 →
+1242; plugin geometric mean of all gates over Qiskit 0.836× → 0.819× (CX),
+0.830× → 0.826× (CZ). QCC alone on the chip: CX QV-16 783 / 2781 → 735 /
+2666 (6% fewer CXs), QV-8 515 → 511; CZ QV-16 4044 → 4036, Heisenberg-16
+877 → 868; 0.784× → 0.781× of Qiskit's gates with CX. All-to-all CZ
+Heisenberg 877 → 868 and 1796 → 1738. `small.py`: chip CX 3386 → 3382,
+all-to-all CZ 4121 → 4111, chip CZ 5396 → 5382. `heldout.py` (CX and CZ,
+both families): unchanged. Every output state- or unitary-checked;
+`check.py` passes. Time against 0.4.24's wheel (two workers interleaved,
+one warm-up, medians of 5): chip 1.29× CX (3.95 → 4.62 s summed), 1.30× CZ
+(8.20 → 9.67 s), about 2× on the rows where the second compilation runs
+(QFT, Quantum Volume, Heisenberg); plugin 1.39× CX (0.65 → 1.00 s), 1.67×
+CZ (2.65 → 5.06 s); all-to-all CX 1.02× (same outputs), CZ 1.16×. Core
+141 tests, Python 219, the WebAssembly build.
+
+**Learned.** Consolidation as a candidate gave 16 rows on its own and was
+dropped as a separate pipeline run (see experiments.md). An ungated second
+compilation found a few more gates (chip CZ QAOA-16 703 → 695, held-out CZ
+Hamiltonians 9937 → 9927 CZs) for 1.8× on the chip; aligning only the
+chip's winning routing lost QV-16's 48 CXs, which come from syntheses
+before routing. All-to-all with CX nothing changed anywhere. 0.4.24 never
+reached PyPI (sigstore 500); this release carries it.
+
+**Next.** The orientation chosen per block inside one compilation (the
+time, and the rows the gate skips); gate order as a CZ candidate;
+consolidation measured on top of this.
+
 ## 2026-12-11 — Results for CX optimized again while that is cheaper (0.4.24)
 
 **What.** `core/src/passes.rs`: `settled` runs a final result through the

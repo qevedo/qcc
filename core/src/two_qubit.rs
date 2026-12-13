@@ -375,8 +375,10 @@ fn cx_step(control: usize, target: usize) -> Step {
 }
 
 /// Circuits with the fewest CXs whose Weyl point is `point`, in variants that
-/// differ by rotations commuting with a neighbouring CX.
-fn cx_templates(point: [f64; 3]) -> Vec<Vec<Step>> {
+/// differ by rotations commuting with a neighbouring CX; when `aligned`,
+/// three-CX circuits whose CXs all run the same way come first (see
+/// [`TwoQubitSynth::aligned`]).
+fn cx_templates(point: [f64; 3], aligned: bool) -> Vec<Vec<Step>> {
     let [a, b, c] = point;
     if close3(point, [0.0; 3], TOL) {
         return vec![vec![]];
@@ -405,14 +407,36 @@ fn cx_templates(point: [f64; 3]) -> Vec<Vec<Step>> {
         return out;
     }
     let half = FRAC_PI_2;
-    let mut variants = vec![vec![
+    let mut variants = Vec::new();
+    if aligned {
+        // CX, then Rz(2b) on the target and SX on the control, CX, then
+        // Rz(-2c) on the target and Rz(π/2 - 2a) then SX on the control,
+        // CX: its Weyl point is (a, b, c), each coordinate set by one inner
+        // rotation (found from Qiskit's syntheses, checked by
+        // `aligned_templates_reach_their_points`). Five single-qubit gates
+        // inside in {rz, sx}, as many as the template below, with every CX
+        // on the same control, as in Qiskit's `TwoQubitBasisDecomposer`,
+        // whose basis gate keeps its qubits' order.
+        for (control, target) in [(1, 0), (0, 1)] {
+            variants.push(vec![
+                cx_step(control, target),
+                Step::U(target, rz(2.0 * b)),
+                Step::U(control, sx()),
+                cx_step(control, target),
+                Step::U(control, sx() * rz(half - 2.0 * a)),
+                Step::U(target, rz(-2.0 * c)),
+                cx_step(control, target),
+            ]);
+        }
+    }
+    variants.push(vec![
         cx_step(1, 0),
         Step::U(0, rz(2.0 * c + half)),
         Step::U(1, ry(2.0 * a + half)),
         cx_step(0, 1),
         Step::U(1, ry(2.0 * b + half)),
         cx_step(1, 0),
-    ]];
+    ]);
     // Ry(θ) = Rx(-sπ/2) Rz(sθ) Rx(sπ/2); the X rotations around the middle CX's
     // target cancel through it.
     for sign in [1.0, -1.0] {
@@ -638,6 +662,9 @@ pub struct TwoQubitSynth {
     commuting: FastMap<GateKey, [Vec<usize>; 2]>,
     images: FastMap<GateKey, PauliImages>,
     paired: FastMap<GateKey, Vec<usize>>,
+    /// Whether three-CX syntheses prefer their CXs all the same way round
+    /// ([`TwoQubitSynth::aligned`]).
+    aligned: bool,
 }
 
 fn key(name: &str, params: &[f64], operands: [usize; 2]) -> GateKey {
@@ -656,6 +683,36 @@ fn pauli4(k: usize) -> M2 {
 impl TwoQubitSynth {
     pub fn new() -> TwoQubitSynth {
         TwoQubitSynth::default()
+    }
+
+    /// A synthesis whose three-CX circuits run their CXs all the same way
+    /// round when that costs no more, as Qiskit's do.
+    ///
+    /// The default circuit (Vatan and Williams' form) turns the middle CX
+    /// around, and on its own needs no more gates. In a circuit it matters:
+    /// Z rotations pass through every CX on the same control and X
+    /// rotations through every CX on the same target, so with aligned CXs
+    /// the later passes (moving single-qubit gates through CX-like gates,
+    /// Pauli and rotation pairs) find more, and a SWAP routed next to the
+    /// block can cancel against it. Inside Qiskit on the heavy-hex chip with
+    /// CX, 16-qubit Quantum Volume went from 3164 gates to 3002, the
+    /// 16-qubit Heisenberg chain from 613 to 537; but QFT-16 from 516 to
+    /// 572. Neither form wins everywhere, so the aligned one is a second
+    /// compilation, kept when it is no costlier ([`SynthesisCache::aligned`]
+    /// in `lower.rs`).
+    pub fn aligned() -> TwoQubitSynth {
+        TwoQubitSynth {
+            aligned: true,
+            ..TwoQubitSynth::default()
+        }
+    }
+
+    /// A synthesis with no cached data and the same preferences as this one.
+    pub fn like(&self) -> TwoQubitSynth {
+        TwoQubitSynth {
+            aligned: self.aligned,
+            ..TwoQubitSynth::default()
+        }
     }
 
     /// `u` as native `basis` gates and single-qubit unitaries, in time order.
@@ -691,7 +748,7 @@ impl TwoQubitSynth {
                     BasisKind::Ising(p, q) => {
                         vec![ising_template(target.point, &basis.name, *p, *q)]
                     }
-                    BasisKind::CxLike(_) => cx_templates(target.point),
+                    BasisKind::CxLike(_) => cx_templates(target.point, self.aligned),
                     BasisKind::ControlledPhase => {
                         vec![controlled_phase_template(target.point, &basis.name)]
                     }
@@ -1244,6 +1301,96 @@ mod tests {
                 (0..3).all(|i| (p[i] - point[i]).abs() < 1e-9),
                 "{name} {p:?}"
             );
+        }
+    }
+
+    #[test]
+    fn aligned_templates_reach_their_points() {
+        // The aligned three-CX circuits (`cx_templates` with `aligned`) must
+        // have the Weyl point they are made for, with every CX on the same
+        // control; the usual ones come after them, unchanged.
+        let mut rng = Rng::new(31);
+        for _ in 0..500 {
+            let point = kak(&rng.unitary4()).point;
+            let usual = cx_templates(point, false);
+            let aligned = cx_templates(point, true);
+            assert_eq!(aligned.len(), usual.len() + 2);
+            for template in &aligned[..2] {
+                let p = kak(&steps_matrix(template)).point;
+                assert!(close3(p, point, 1e-9), "{p:?} {point:?}");
+                let operands: std::collections::HashSet<[usize; 2]> = template
+                    .iter()
+                    .filter_map(|s| match s {
+                        Step::Gate(_, _, q) => Some(*q),
+                        Step::U(..) => None,
+                    })
+                    .collect();
+                assert_eq!(operands.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn aligned_syntheses_are_exact_and_no_costlier() {
+        // With `TwoQubitSynth::aligned`, every synthesis is still exact and
+        // native, needs as many two-qubit gates and no more gates in all
+        // than the usual one (the aligned circuits only come first among
+        // equals), and for CX, CZ and ECR the three-gate ones run their
+        // gates the same way round.
+        let bases_1q = bases_for(&["rz", "sx", "x"].iter().map(|s| s.to_string()).collect());
+        let cost = |m: &M2| count_1q(m, &bases_1q);
+        let total = |steps: &[Step]| -> usize {
+            steps
+                .iter()
+                .map(|s| match s {
+                    Step::U(_, m) => cost(m),
+                    Step::Gate(..) => 1,
+                })
+                .sum()
+        };
+        let mut rng = Rng::new(37);
+        let mut samples: Vec<M4> = (0..100).map(|_| rng.unitary4()).collect();
+        samples.extend(standard_2q());
+        let (mut usual, mut aligned) = (TwoQubitSynth::new(), TwoQubitSynth::aligned());
+        for native in ["cx", "cz", "cy", "ch", "ecr"] {
+            let basis = two_qubit_basis(native).unwrap();
+            let mut same_way = 0;
+            for u in &samples {
+                for objective in [Objective::Alone, Objective::InCircuit] {
+                    let a = aligned
+                        .synthesize(u, &basis, Some(&cost), objective)
+                        .unwrap();
+                    let b = usual.synthesize(u, &basis, Some(&cost), objective).unwrap();
+                    assert!(implements(&a, u), "{native}");
+                    let gates: Vec<[usize; 2]> = a
+                        .iter()
+                        .filter_map(|s| match s {
+                            Step::Gate(n, _, q) if n == native => Some(*q),
+                            Step::Gate(..) => panic!("{native}: a gate not native"),
+                            Step::U(..) => None,
+                        })
+                        .collect();
+                    let two = |s: &[Step]| s.iter().filter(|s| matches!(s, Step::Gate(..))).count();
+                    assert_eq!(two(&a), two(&b), "{native}");
+                    if objective == Objective::Alone {
+                        assert!(
+                            total(&a) <= total(&b),
+                            "{native}: {} > {}",
+                            total(&a),
+                            total(&b)
+                        );
+                    }
+                    if gates.len() == 3 && gates.iter().all(|g| *g == gates[0]) {
+                        same_way += 1;
+                    }
+                }
+            }
+            // CY and CH reach the CX templates through local gates that
+            // cost more on one side, and then other templates win (0 and
+            // 94 here); CX, CZ and ECR align all 200.
+            if ["cx", "cz", "ecr"].contains(&native) {
+                assert!(same_way >= 200, "{native}: {same_way} syntheses aligned");
+            }
         }
     }
 

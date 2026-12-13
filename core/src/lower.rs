@@ -10,6 +10,7 @@ use crate::passes::merge_single_qubit_runs;
 use crate::two_qubit::{Objective, Step, TwoQubitBasis, TwoQubitSynth, bases_2q};
 use std::collections::HashSet;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// A gate of a definition: name, parameters and operand indices, in time order.
@@ -168,6 +169,9 @@ pub struct Lowering {
     /// The syntheses of every lowering of the same compilation for the same
     /// native gates, when it shares them ([`Lowering::sharing`]).
     shared: Option<SharedMemo2q>,
+    /// Set when this lowering shares a synthesis with three or more
+    /// two-qubit gates ([`SynthesisCache::made_three_gate_syntheses`]).
+    three_gates: Option<Arc<AtomicBool>>,
 }
 
 /// Two-qubit syntheses by the bits of their unitary and their objective.
@@ -189,18 +193,45 @@ type SharedMemo2q = Arc<Mutex<Memo2q>>;
 /// the unitary, the objective and the native gates (its own caches hold
 /// per-gate data), so remembering it across lowerings changes no output.
 #[derive(Clone, Default)]
-pub struct SynthesisCache(Arc<Mutex<FastMap<Vec<String>, SharedMemo2q>>>);
+pub struct SynthesisCache {
+    memos: Arc<Mutex<FastMap<Vec<String>, SharedMemo2q>>>,
+    /// Whether its lowerings synthesize as [`TwoQubitSynth::aligned`].
+    aligned: bool,
+    /// Whether a lowering sharing it made a synthesis with three or more
+    /// two-qubit gates ([`SynthesisCache::made_three_gate_syntheses`]).
+    three_gates: Arc<AtomicBool>,
+}
 
 impl SynthesisCache {
     pub fn new() -> SynthesisCache {
         SynthesisCache::default()
     }
 
+    /// A cache whose lowerings synthesize three-CX circuits with their CXs
+    /// all the same way round when that costs no more
+    /// ([`TwoQubitSynth::aligned`]): a compilation with it is another
+    /// candidate.
+    pub fn aligned() -> SynthesisCache {
+        SynthesisCache {
+            aligned: true,
+            ..SynthesisCache::default()
+        }
+    }
+
+    /// Whether any lowering sharing this cache synthesized a unitary with
+    /// three or more two-qubit gates. If none did, a compilation with
+    /// [`SynthesisCache::aligned`] would make the same requests and get the
+    /// same answers (the aligned circuits only differ there), so its result
+    /// would be the same.
+    pub fn made_three_gate_syntheses(&self) -> bool {
+        self.three_gates.load(Ordering::Relaxed)
+    }
+
     /// The syntheses for `native`, created empty the first time.
     fn for_native(&self, native: &HashSet<String>) -> SharedMemo2q {
         let mut key: Vec<String> = native.iter().cloned().collect();
         key.sort();
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = self.memos.lock().unwrap_or_else(PoisonError::into_inner);
         all.entry(key).or_default().clone()
     }
 }
@@ -216,6 +247,7 @@ impl Lowering {
             memo: FastMap::default(),
             memo_2q: FastMap::default(),
             shared: None,
+            three_gates: None,
         }
     }
 
@@ -224,6 +256,10 @@ impl Lowering {
     pub fn sharing(native: impl IntoIterator<Item = String>, cache: &SynthesisCache) -> Lowering {
         let mut lowering = Lowering::new(native);
         lowering.shared = Some(cache.for_native(&lowering.native));
+        lowering.three_gates = Some(cache.three_gates.clone());
+        if cache.aligned {
+            lowering.synth = TwoQubitSynth::aligned();
+        }
         lowering
     }
 
@@ -240,6 +276,15 @@ impl Lowering {
         synthesized: impl IntoIterator<Item = (([u64; 32], Objective), Vec<Instruction>)>,
     ) {
         if let Some(shared) = &self.shared {
+            let synthesized: Vec<_> = synthesized.into_iter().collect();
+            let three = |(_, out): &(_, Vec<Instruction>)| {
+                out.iter().filter(|i| i.qubits.len() == 2).count() >= 3
+            };
+            if let Some(flag) = &self.three_gates {
+                if synthesized.iter().any(three) {
+                    flag.store(true, Ordering::Relaxed);
+                }
+            }
             let mut memo = shared.lock().unwrap_or_else(PoisonError::into_inner);
             memo.extend(synthesized);
         }
@@ -415,12 +460,13 @@ impl Lowering {
         // differ in cost, and so do the cores of hybrid processors.
         let next = std::sync::atomic::AtomicUsize::new(0);
         let (bases_2q, bases_1q, native) = (&self.bases_2q, &self.bases_1q, &self.native);
+        let like = &self.synth;
         let (todo, next) = (&todo, &next);
         let results: Vec<Vec<_>> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..threads.min(todo.len()))
                 .map(|_| {
                     scope.spawn(move || {
-                        let mut synth = TwoQubitSynth::new();
+                        let mut synth = like.like();
                         let mut out = Vec::new();
                         loop {
                             let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

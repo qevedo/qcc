@@ -13,8 +13,8 @@ use crate::ir::{Instruction, cost, identical};
 use crate::linalg::{M2, equal_up_to_phase4, kron};
 use crate::lower::{Lowering, SynthesisCache};
 use crate::passes::{
-    Last, commutative_cancellation, lowered_to_cx, merge_single_qubit_runs, network_trials,
-    on_the_same_pairs, settled, settles, with_and_without_network,
+    Last, aligns, cheaper, commutative_cancellation, lowered_to_cx, merge_single_qubit_runs,
+    network_trials, on_the_same_pairs, settled, settles, with_and_without_network,
 };
 use crate::pauli_network::{
     TreeCosts, dense_in_cx, merge_rotations, non_clifford_rotations, placement, promising_on_chip,
@@ -63,7 +63,7 @@ pub struct Device<'a> {
 }
 
 /// A circuit compiled for a device.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DeviceCircuit {
     /// The circuit, on the device's physical qubits.
     pub instructions: Vec<Instruction>,
@@ -81,7 +81,31 @@ pub fn compile_for_device(
     device: &Device,
     options: &SabreOptions,
 ) -> Result<DeviceCircuit, String> {
-    compile_with(instructions, native, device, options, &Chip::USUAL)
+    let native: Vec<String> = native.into_iter().collect();
+    let compile = |cache: &SynthesisCache| {
+        compile_with(&instructions, &native, device, options, &Chip::USUAL, cache)
+    };
+    let (usual, logical_three_gates) = compile(&SynthesisCache::new())?;
+    // Compiled again with aligned three-CX syntheses (see `beside_aligned`
+    // in `passes.rs`), but only where the circuit on logical qubits needed
+    // such syntheses: Quantum Volume, the Heisenberg chain and the QFT of
+    // the benchmark, not its Hamiltonians, Clifford+T or adders, which
+    // need them only once routed, and where a second compilation found 8
+    // gates over the 20 rows with CX and CZ (the 16-qubit QAOA with CZ,
+    // 703 → 695) for about twice the time. The aligned syntheses matter
+    // most before routing: on the 16-qubit Quantum Volume with CX, 783
+    // CXs became 735 that way, and stayed 783 when only the chosen
+    // routing was optimized again with them.
+    if !aligns(&native) || !logical_three_gates {
+        return Ok(usual);
+    }
+    let (aligned, _) = compile(&SynthesisCache::aligned())?;
+    let cost_of = |c: &DeviceCircuit| cost(&c.instructions);
+    Ok(if cheaper(cost_of(&aligned), cost_of(&usual)) {
+        aligned
+    } else {
+        usual
+    })
 }
 
 /// What [`compile_with`] synthesizes on the chip's own pairs besides routing
@@ -101,19 +125,23 @@ impl Chip<'static> {
 }
 
 /// [`compile_for_device`], with or without what is synthesized on the chip
-/// (`chip`).
+/// (`chip`), with `cache`'s syntheses: one cache for every pipeline below,
+/// on logical qubits, then on each candidate's physical qubits, round after
+/// round. Also says whether the pipelines on logical qubits (or, for a
+/// circuit routed already, on its own) synthesized a unitary with three
+/// two-qubit gates ([`SynthesisCache::made_three_gate_syntheses`]).
 fn compile_with(
-    instructions: Vec<Instruction>,
-    native: impl IntoIterator<Item = String>,
+    instructions: &[Instruction],
+    native: &[String],
     device: &Device,
     options: &SabreOptions,
     chip: &Chip,
-) -> Result<DeviceCircuit, String> {
-    let native: Vec<String> = native.into_iter().collect();
+    cache: &SynthesisCache,
+) -> Result<(DeviceCircuit, bool), String> {
+    let native = native.to_vec();
+    let instructions = instructions.to_vec();
+    let cache = cache.clone();
     let graph = CouplingGraph::new(device.qubits, device.edges)?;
-    // One cache of two-qubit syntheses for every pipeline below: on logical
-    // qubits, then on each candidate's physical qubits, round after round.
-    let cache = SynthesisCache::new();
     let logical = instructions
         .iter()
         .flat_map(|i| i.qubits.iter().map(|&q| q + 1))
@@ -133,16 +161,18 @@ fn compile_with(
     if routed_already {
         let identity: Vec<usize> = (0..logical).collect();
         let out = on_physical_qubits(&instructions, &native, device, &cache)?;
-        return Ok(DeviceCircuit {
+        let circuit = DeviceCircuit {
             instructions: out,
             initial_layout: identity.clone(),
             final_layout: identity,
-        });
+        };
+        return Ok((circuit, cache.made_three_gate_syntheses()));
     }
     // On logical qubits, where relabelling is free (the final layout reports
     // it). A Pauli network can need far more routing than it saves, so a
     // result with one is routed next to one without, and the cheaper kept.
     let logical_candidates = with_and_without_network(&instructions, &native, Last::No, &cache)?;
+    let logical_three_gates = cache.made_three_gate_syntheses();
     // Each candidate is laid out and routed on its own thread. The CNOTs a
     // routing's SWAPs cost are only an estimate of what the optimized circuit
     // will need (the single-qubit gates, a CZ device's rounds and a Pauli
@@ -293,7 +323,7 @@ fn compile_with(
             on_physical_qubits(out, &native, device, &cache)
         })?;
     }
-    Ok(best)
+    Ok((best, logical_three_gates))
 }
 
 /// A Pauli network synthesized on the chip's pairs, as a routed candidate:
@@ -1021,7 +1051,16 @@ mod tests {
                 let n = 6 + k % 3;
                 let circuit = circuits(&mut rng, n);
                 let compile = |chip: &Chip| {
-                    compile_with(circuit.clone(), native.clone(), &device, &options, chip).unwrap()
+                    compile_with(
+                        &circuit,
+                        &native,
+                        &device,
+                        &options,
+                        chip,
+                        &SynthesisCache::new(),
+                    )
+                    .unwrap()
+                    .0
                 };
                 let (with, without) = (compile(with), compile(without));
                 let (w, wo) = (cost(&with.instructions), cost(&without.instructions));

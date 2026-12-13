@@ -23,11 +23,11 @@ cargo run --release --example multicore -- 100 10 # compare multi-core mappers
 | `symmetric_blocks.rs` | moving single-qubit gates through blocks whose Weyl point is symmetric (XX + YY + ZZ, and a lone CX: a Z rotation on its control, an X rotation on its target) |
 | `pauli_pairs.rs` | pairs of Paulis around two-qubit gates they commute with (X on a CX's target, Z on its control or a CZ), chosen per wire by dynamic programming to make the single-qubit runs cheapest (on final results); and, once at the very end (`insert_rotation_pairs`), pairs of rotations about those axes, at angles that remove outer rotations of nearby runs |
 | `permutation.rs` | SWAP elision: removing SWAP gates by relabelling the qubits after them (block resynthesis in `passes.rs` can also elide the SWAP inside a block) |
-| `lower.rs` | lowering one gate to the device's native gates (definitions or synthesis, whichever is cheaper), and the two-qubit syntheses one compilation shares across its pipelines (`SynthesisCache`) |
+| `lower.rs` | lowering one gate to the device's native gates (definitions or synthesis, whichever is cheaper), and the two-qubit syntheses one compilation shares across its pipelines (`SynthesisCache`), or a second, aligned set of them (`SynthesisCache::aligned`) |
 | `gates.rs` | matrices of the standard gates |
 | `linalg.rs` | small fixed-size complex matrices (2×2, 4×4) |
 | `one_qubit.rs` | optimal single-qubit synthesis (Euler angles) per native basis |
-| `two_qubit.rs` | two-qubit synthesis: KAK decomposition, templates, moving rotations across gates |
+| `two_qubit.rs` | two-qubit synthesis: KAK decomposition, templates (three-CX ones also with every CX on the same control: `TwoQubitSynth::aligned`), moving rotations across gates |
 | `numeric.rs` | numerically found decompositions for iSWAP-like native gates |
 | `decompose.rs` | decompose one gate or unitary and check it (used by the playground) |
 | `routing/` | routing on a chip whose qubits are not all coupled: coupling graphs, perfect layouts and SABRE (see `routing/mod.rs`) |
