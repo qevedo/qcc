@@ -355,7 +355,7 @@ chip, with and without it, and checks every output's state
 | gates | two-qubit gates | all gates |
 |---|---|---|
 | {rz, sx, x, cx} | 0.969× | 0.819× |
-| {rz, sx, x, cz} | 0.927× | 0.826× |
+| {rz, sx, x, cz} | 0.927× | 0.825× |
 
 - 0.4.25 also synthesizes three-CX blocks with their CXs all the same way
   round. QCC's usual form for a generic two-qubit unitary (Vatan and
@@ -413,17 +413,18 @@ heavy-hex chip with QCC alone (`compile_circuit` with the chip's couplings:
 it optimizes, lays out, routes and optimizes again; see
 `docs/ARCHITECTURE.md`), with Qiskit at level 3, and with Qiskit using QCC as
 its optimization stage, and checks every output's state
-(`results/device.csv`; last run for 0.4.25, on a 4-vCPU Xeon VM). Geometric means over
+(`results/device.csv`; last run for 0.4.26, on a 4-vCPU Xeon VM). Geometric means over
 Qiskit's level 3:
 
 | gates | compiler | two-qubit gates | all gates | median time |
 |---|---|---|---|---|
-| {rz, sx, x, cx} | QCC | 0.842× | 0.781× | 122 ms |
-|  | Qiskit + QCC | 0.969× | 0.819× | 59 ms |
-| {rz, sx, x, cz} | QCC | 0.827× | 0.789× | 227 ms |
-|  | Qiskit + QCC | 0.927× | 0.826× | 149 ms |
+| {rz, sx, x, cx} | QCC | 0.842× | 0.781× | 118 ms |
+|  | Qiskit + QCC | 0.969× | 0.819× | 53 ms |
+| {rz, sx, x, cz} | QCC | 0.827× | 0.786× | 264 ms |
+|  | Qiskit + QCC | 0.927× | 0.825× | 175 ms |
 
-Qiskit's own median in the same run: 38 ms with CX, 31 ms with CZ (34 and
+Qiskit's own median in the same run: 30 ms with CX, 33 ms with CZ (38 and
+31 ms in the 0.4.25 run, 34 and
 35 ms in the 0.4.24 run, 28 and
 21 ms in the 0.4.23 run, 29 and 30 ms in the 0.4.22 run, 20 and 30 ms in the 0.4.19 run: medians of single
 compilations move this much between runs on this VM). QCC's medians rose
@@ -451,8 +452,30 @@ are unchanged (it never runs there). Time, paired with 0.4.24's wheel
 with CX (3.95 → 4.62 s summed) and 1.30× with CZ (8.20 → 9.67 s); the
 rows it runs on take about twice as long (the QFT at 16 qubits with CZ
 278 → 626 ms), the others as before. The 16-qubit Hamiltonian, the
-slowest row, took 1.72 s with CX and 4.07 s with CZ in this run (Qiskit
-0.10 and 0.13 s).
+slowest row, took 1.72 s with CX and 4.07 s with CZ in the 0.4.25 run
+(Qiskit 0.10 and 0.13 s).
+0.4.26 optimizes a CZ result once more, from its gates placed as late as
+possible and with aligned syntheses, and keeps that if cheaper
+(`read_again_late` and `as_late_as_possible` in `core/src/passes.rs`).
+The rounds of the pipeline stop at a fixed point that depends on the
+order the gates are read in: the 16-qubit QFT with CZ, at 1421 gates
+after its rounds, came out at 1351 read again in its own order with
+aligned syntheses, 1366 with its gates as early as possible and 1340 as
+late as possible (1421 with the usual syntheses in either order). With
+CZ: the QFT 1421 → 1340 gates (Qiskit 2022), Clifford+T 2699 → 2685 and
+the Hamiltonian 3833 → 3830 at 16 qubits, the Hamiltonian 730 → 726 and
+the Heisenberg chain 398 → 397 at 8; inside Qiskit (the plugin, which
+runs the same step) the 8-qubit Hamiltonian 354 / 1283 → 351 / 1261, the
+16-qubit Heisenberg chain 844 → 838, Clifford+T 2437 → 2434, the QFT 346
+→ 345 and Quantum Volume 4198 → 4197. On the held-out circuits of
+`heldout.py` with CZ, Hamiltonians 9937 / 38481 → 9935 / 38399 and
+Clifford+T 4167 / 16972 → 4162 / 16907. No circuit got costlier; CX
+results and `small.py` are unchanged (with CX it is not done: the late
+order found 5 gates on one row, the 8-qubit QAOA). Time, paired with
+0.4.25's wheel (interleaved, one warm-up, medians of 5): 1.10× on the
+chip rows with CZ in geometric mean (11.00 → 11.58 s summed), 1.17×
+inside Qiskit with CZ (5.06 → 5.99 s); CX outputs byte-identical (0.96×
+and 0.97×, noise).
 
 Two-qubit gates / all gates with CX:
 
@@ -495,8 +518,8 @@ Two-qubit gates / all gates with CX:
   616 against 148 / 586), the Hamiltonian at 8 (336 / 1378 against 337 /
   1339) and the QFT at 16 (353 / 1422 against 357 / 1408). Since the
   repeated rounds above, the Hamiltonian at 8 is better on both (331 /
-  1333, and 310 / 1119 since 0.4.7); the adder (149 / 615) and the QFT (353 / 1421) still have more
-  gates in all than before gathering.
+  1333, and 310 / 1119 since 0.4.7); the adder (149 / 615) still has more gates in all than before
+  gathering, and the QFT had (353 / 1421) until 0.4.26 (353 / 1340).
 - 0.4.11 carries gates between blocks on the same pair
   (`carry_through` in `core/src/commuting_blocks.rs`), where gathering
   cannot because the gates between do not commute with the blocks. Part

@@ -14,7 +14,7 @@ use crate::linalg::{M2, equal_up_to_phase4, kron};
 use crate::lower::{Lowering, SynthesisCache};
 use crate::passes::{
     Last, aligns, cheaper, commutative_cancellation, lowered_to_cx, merge_single_qubit_runs,
-    network_trials, on_the_same_pairs, settled, settles, with_and_without_network,
+    network_trials, on_the_same_pairs, read_again_late, settled, settles, with_and_without_network,
 };
 use crate::pauli_network::{
     TreeCosts, dense_in_cx, merge_rotations, non_clifford_rotations, placement, promising_on_chip,
@@ -96,16 +96,24 @@ pub fn compile_for_device(
     // most before routing: on the 16-qubit Quantum Volume with CX, 783
     // CXs became 735 that way, and stayed 783 when only the chosen
     // routing was optimized again with them.
-    if !aligns(&native) || !logical_three_gates {
-        return Ok(usual);
-    }
-    let (aligned, _) = compile(&SynthesisCache::aligned())?;
-    let cost_of = |c: &DeviceCircuit| cost(&c.instructions);
-    Ok(if cheaper(cost_of(&aligned), cost_of(&usual)) {
-        aligned
-    } else {
+    let mut best = if !aligns(&native) || !logical_three_gates {
         usual
-    })
+    } else {
+        let (aligned, _) = compile(&SynthesisCache::aligned())?;
+        let cost_of = |c: &DeviceCircuit| cost(&c.instructions);
+        if cheaper(cost_of(&aligned), cost_of(&usual)) {
+            aligned
+        } else {
+            usual
+        }
+    };
+    // For CZ-like devices, the result optimized once more on its physical
+    // qubits from another order of its gates, with aligned syntheses
+    // (`read_again_late`): the 16-qubit QFT with CZ, 1421 → 1340 gates.
+    best.instructions = read_again_late(best.instructions, &native, |late, cache| {
+        on_physical_qubits(late, &native, device, cache)
+    })?;
+    Ok(best)
 }
 
 /// What [`compile_with`] synthesizes on the chip's own pairs besides routing

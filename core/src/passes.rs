@@ -727,7 +727,8 @@ pub fn run_passes(
 /// stays routed: this is what the Qiskit plugin needs. The result is then
 /// optimized again while that makes it cheaper ([`settled`]). The whole is
 /// also done with aligned three-CX syntheses, and kept if cheaper
-/// ([`beside_aligned`]).
+/// ([`beside_aligned`]). For CZ-like devices the result is optimized once
+/// more from its gates in another order ([`read_again_late`]).
 pub fn compile(
     instructions: Vec<Instruction>,
     native: impl IntoIterator<Item = String>,
@@ -740,7 +741,10 @@ pub fn compile(
         }
         settled(out, |out| on_the_same_pairs(out, &native, cache))
     };
-    beside_aligned(&native, with, |out| cost(out))
+    let out = beside_aligned(&native, with, |out| cost(out))?;
+    read_again_late(out, &native, |late, cache| {
+        on_the_same_pairs(late, &native, cache)
+    })
 }
 
 /// Whether a compilation for `native` is also tried with aligned syntheses
@@ -823,6 +827,86 @@ pub(crate) fn settled(
         out = next;
     }
     Ok(out)
+}
+
+/// `out`, a final result for `native`, optimized once more by `again` from
+/// its gates in another order ([`as_late_as_possible`]) and with aligned
+/// three-CX syntheses ([`SynthesisCache::aligned`]), and kept if cheaper
+/// (no costlier in either count, cheaper in one); `out` otherwise, so no
+/// circuit gets costlier. Only for CZ-like devices other than CX, whose
+/// results the rounds of [`until_fixed_point`] have left at a fixed point
+/// of the pipeline.
+///
+/// That fixed point depends on the order the gates are read in and on the
+/// syntheses' form, not only on the circuit: each round reads the circuit
+/// through CX, and where a CZ's H lands, which runs merge and which blocks
+/// gather follow the order of the gates. On the heavy-hex chip with CZ, the
+/// 16-qubit QFT, at 1421 gates after its rounds, went to 1351 optimized
+/// again with aligned syntheses in its own order and to 1340 with its gates
+/// as late as possible (1366 as early as possible, 1421 with the usual
+/// syntheses in either order). Over the chip's 16 benchmark rows with CZ
+/// it took 103 gates (17697 → 17594), over the 34 held-out ones 147 gates
+/// and 7 CZs; in Qiskit (the plugin) 33 gates and 3 CZs. Rereading the
+/// result in its own order, or once more after a first rereading, found
+/// less: each reading reaches another fixed point, and the first one kept
+/// decides which.
+///
+/// With CX the results are settled ([`settled`]) instead, where the late
+/// order found 5 gates on one chip row (the 8-qubit QAOA) for about a
+/// tenth more time; all to all, 1 gate in 30751 with CZ. Neither reads
+/// again.
+pub(crate) fn read_again_late(
+    out: Vec<Instruction>,
+    native: &[String],
+    again: impl FnOnce(&[Instruction], &SynthesisCache) -> Result<Vec<Instruction>, String>,
+) -> Result<Vec<Instruction>, String> {
+    if settles(native) || !aligns(native) {
+        return Ok(out);
+    }
+    let late = again(&as_late_as_possible(&out), &SynthesisCache::aligned())?;
+    Ok(if cheaper(cost(&late), cost(&out)) {
+        late
+    } else {
+        out
+    })
+}
+
+/// `instructions` in another topological order: each as late as the
+/// instructions after it on its qubits and classical bits allow, layer by
+/// layer from the end, in their own order within a layer. Instructions on
+/// disjoint wires may swap; those sharing a wire keep their order, so the
+/// circuit is the same.
+pub(crate) fn as_late_as_possible(instructions: &[Instruction]) -> Vec<Instruction> {
+    // Classical bit c is wire `qubits + c`.
+    let qubits = instructions
+        .iter()
+        .flat_map(|i| i.qubits.iter().map(|&q| q + 1))
+        .max()
+        .unwrap_or(0);
+    fn wires(inst: &Instruction, qubits: usize) -> impl Iterator<Item = usize> + '_ {
+        let clbits = inst.clbits.iter().map(move |&c| qubits + c);
+        inst.qubits.iter().copied().chain(clbits)
+    }
+    // Layers counted from the end: 0 for the last instruction on each of
+    // its wires, one more than the latest layer after it otherwise.
+    let mut after: Vec<usize> = Vec::new();
+    let mut layer = vec![0; instructions.len()];
+    for (k, inst) in instructions.iter().enumerate().rev() {
+        let l = wires(inst, qubits)
+            .map(|w| after.get(w).copied().unwrap_or(0))
+            .max()
+            .unwrap_or(0);
+        for w in wires(inst, qubits) {
+            if after.len() <= w {
+                after.resize(w + 1, 0);
+            }
+            after[w] = l + 1;
+        }
+        layer[k] = l;
+    }
+    let mut order: Vec<usize> = (0..instructions.len()).collect();
+    order.sort_by_key(|&k| (std::cmp::Reverse(layer[k]), k));
+    order.into_iter().map(|k| instructions[k].clone()).collect()
 }
 
 /// [`compile`] on borrowed instructions, as device compilation runs it on the
@@ -1471,7 +1555,8 @@ mod tests {
                 // `compile` settles it (`settled`), with nothing else either.
                 // With rounds, the rounds' result alone. Then the same with
                 // aligned syntheses beside it (`beside_aligned`), taken only
-                // if no costlier in either count.
+                // if no costlier in either count; then, with rounds, read
+                // again late (`read_again_late`).
                 let usual = |cache: &SynthesisCache| {
                     let first = on_the_same_pairs(&circuit, &native, cache).unwrap();
                     if through_cx(&native).is_some() {
@@ -1486,11 +1571,15 @@ mod tests {
                     assert_eq!(first, with_rotation_pairs(once.clone(), &bases));
                 }
                 let (plain, aligned) = (usual(&fresh()), usual(&SynthesisCache::aligned()));
-                if super::cheaper(cost(&aligned), cost(&plain)) {
-                    assert_eq!(out, aligned);
+                let chosen = if super::cheaper(cost(&aligned), cost(&plain)) {
+                    aligned
                 } else {
-                    assert_eq!(out, plain);
-                }
+                    plain
+                };
+                let again = |late: &[Instruction], cache: &SynthesisCache| {
+                    on_the_same_pairs(late, &native, cache)
+                };
+                assert_eq!(out, read_again_late(chosen, &native, again).unwrap());
                 cheaper += usize::from(cost(&out) < cost(&once));
             }
             if through_cx(&native).is_some() {
@@ -1558,6 +1647,102 @@ mod tests {
             }
             assert!(cheaper > 0, "{device:?}: no circuit got cheaper");
         }
+    }
+
+    #[test]
+    fn gates_as_late_as_possible_keep_the_circuit_and_each_wire_in_order() {
+        // `as_late_as_possible` may only swap instructions on disjoint
+        // wires: every qubit and classical bit must see its instructions in
+        // the same order, the unitary must stay, and (else the test would be
+        // vacuous) some circuits must come out in another order.
+        let mut rng = Rng::new(31);
+        let mut moved = 0;
+        for _ in 0..30 {
+            let mut circuit = random_circuit(&mut rng, 4, 30);
+            let gates = circuit.clone();
+            circuit.push(Instruction {
+                name: "barrier".into(),
+                qubits: [1, 2].into_iter().collect(),
+                params: Default::default(),
+                clbits: Vec::new(),
+            });
+            for q in [0, 3, 1] {
+                circuit.push(Instruction {
+                    name: "measure".into(),
+                    qubits: [q].into_iter().collect(),
+                    params: Default::default(),
+                    clbits: vec![q % 2],
+                });
+            }
+            let late = as_late_as_possible(&circuit);
+            assert_eq!(late.len(), circuit.len());
+            let on_wire = |c: &[Instruction], w: usize| -> Vec<Instruction> {
+                c.iter()
+                    .filter(|i| i.qubits.contains(&w) || i.clbits.iter().any(|&b| b + 4 == w))
+                    .cloned()
+                    .collect()
+            };
+            for w in 0..6 {
+                assert!(on_wire(&late, w) == on_wire(&circuit, w), "wire {w}");
+            }
+            let late_gates = as_late_as_possible(&gates);
+            assert!(dense_equal_up_to_phase(
+                &circuit_unitary(&late_gates, 4),
+                &circuit_unitary(&gates, 4),
+                1e-10
+            ));
+            moved += usize::from(late != circuit);
+        }
+        assert!(moved > 0, "no circuit was reordered");
+    }
+
+    #[test]
+    fn reading_again_late_keeps_the_circuit_and_never_costs_more() {
+        // `read_again_late` optimizes a CZ result again from its gates as
+        // late as possible, with aligned syntheses, and keeps that only if
+        // cheaper: the result must keep the circuit and its pairs, never
+        // cost more than what it was given, and on some of these circuits
+        // be strictly cheaper. For CX it must change nothing.
+        let mut cheaper_ones = 0;
+        for device in [&["rz", "sx", "x", "cz"], &["rz", "sx", "x", "cx"]] {
+            let native = natives(device);
+            let mut rng = Rng::new(43);
+            for _ in 0..40 {
+                let circuit = random_circuit(&mut rng, 4, 40);
+                let out = on_the_same_pairs(&circuit, &native, &fresh()).unwrap();
+                let again = |late: &[Instruction], cache: &SynthesisCache| {
+                    on_the_same_pairs(late, &native, cache)
+                };
+                let read = read_again_late(out.clone(), &native, again).unwrap();
+                assert!(dense_equal_up_to_phase(
+                    &circuit_unitary(&read, 4),
+                    &circuit_unitary(&circuit, 4),
+                    1e-8
+                ));
+                let pair = |i: &Instruction| {
+                    let mut p = [i.qubits[0], i.qubits[1]];
+                    p.sort();
+                    p
+                };
+                let pairs: HashSet<[usize; 2]> = circuit
+                    .iter()
+                    .filter(|i| i.qubits.len() == 2)
+                    .map(pair)
+                    .collect();
+                assert!(
+                    read.iter()
+                        .filter(|i| i.qubits.len() == 2)
+                        .all(|i| pairs.contains(&pair(i)))
+                );
+                assert!(no_costlier(cost(&read), cost(&out)), "{device:?}");
+                if settles(&native) {
+                    assert!(read == out, "CX results are not read again");
+                } else {
+                    cheaper_ones += usize::from(cost(&read) != cost(&out));
+                }
+            }
+        }
+        assert!(cheaper_ones > 0, "no CZ result got cheaper");
     }
 
     #[test]

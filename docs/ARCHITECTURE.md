@@ -77,6 +77,13 @@ than CX, and on a chip when the circuit on logical qubits needed one.
 Inside Qiskit with CX, 16-qubit Quantum Volume went 3164 → 3002 gates;
 on the chip with QCC alone 783 → 735 CXs.
 
+For CZ-like devices, whose rounds stop at a fixed point that depends on
+the order the gates are read in, the final result (the chip's, and
+`compile`'s) is optimized once more from its gates placed as late as
+possible (`as_late_as_possible`), with aligned syntheses, and kept only if
+cheaper (`read_again_late` in `core/src/passes.rs`): on the heavy-hex chip
+the 16-qubit QFT with CZ went 1421 → 1340 gates.
+
 1. **ElideSwaps** (`passes/permutation.py`; `core/src/permutation.rs`):
    removes SWAP gates by relabelling the qubits of everything after them, as
    Qiskit's `ElidePermutations` does. That leaves qubits' states on other

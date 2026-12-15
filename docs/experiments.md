@@ -19,17 +19,23 @@ In priority order. Replace this list at the end of each run.
 
 1. **Aligned syntheses' time** (2026-12-13). 0.4.25 compiles twice where
    a three-CX synthesis appears (plugin 1.39× CX, 1.67× CZ; chip 1.29×,
-   twice the time on the QFT, Quantum Volume and Heisenberg rows). Untried:
-   choose the CX orientation per block inside one compilation (both
-   templates priced in context, e.g. by what the neighbouring runs let
-   pass through each side), which would also reach the rows the gate
+   twice the time on the QFT, Quantum Volume and Heisenberg rows), and
+   0.4.26's late reading adds 1.10× (chip CZ) and 1.17× (plugin CZ).
+   Untried: choose the CX orientation per block inside one compilation
+   (both templates priced in context, e.g. by what the neighbouring runs
+   let pass through each side), which would also reach the rows the gate
    skips (chip CZ QAOA-16 703 → 695, held-out CZ Hamiltonians 9937 →
    9927, found by an ungated second compilation); or align only the
    blocks next to a SWAP.
-2. **Gate order as a candidate on CZ** (2026-12-11). Another topological
-   order of the same chip CZ QFT-16 circuit compiled to 1357 gates instead
-   of 1421. Measure how often a second order (e.g. Qiskit's DAG order, or
-   gates pushed as late as possible) wins across chip and held-out rows.
+2. **Gate order, what is left** (2026-12-15; 0.4.26 reads final CZ
+   results once more as late as possible). QCC alone on the chip with
+   CZ, QFT-16 is 353 / 1340, while Qiskit + QCC (Qiskit's routing, then
+   QCC) reaches 348 / 1242: the gap is now routing plus order, not the
+   final optimization. Untried: other orders (random topological orders,
+   Qiskit's DAG order) as more readings in parallel instead of one; the
+   late order on the logical circuit before routing, or on each routed
+   candidate rather than the winner (ranking changes); the late order for
+   CX settling (QAOA-8 231 → 226, the only CX row, about 1.1×).
 3. **Block consolidation as a candidate, on top of aligned syntheses**
    (2026-12-13; see Didn't work). Built and measured: 16 rows cheaper
    alone (plugin CZ Clifford+T-8 240 → 230 CZs); on top of aligned
@@ -97,6 +103,7 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 | Date | Version | Change | Effect |
 |---|---|---|---|
+| 2026-12-15 | 0.4.26 | CZ-like results read again late (`read_again_late`, `as_late_as_possible` in `passes.rs`; `compile_for_device` in `device.rs`): the final result of `compile` (plugin) and of the chip, for CZ-like devices other than CX, optimized once more (`on_the_same_pairs` / `on_physical_qubits`, rounds included) from its gates placed as late as possible, with an aligned `SynthesisCache`; kept only if cheaper in one count and no costlier in the other | Chip CZ: QFT-16 353 / 1421 → 353 / 1340 (Qiskit 380 / 2022), Clifford+T-16 2699 → 2685, Hamiltonian-16 3833 → 3830, -8 730 → 726, Heisenberg-8 398 → 397; chip CZ total 17697 → 17594 gates, geo all gates vs Qiskit 0.789× → 0.786×. Plugin CZ: Hamiltonian-8 354 / 1283 → 351 / 1261, Heisenberg-16 844 → 838, Clifford+T-16 2437 → 2434, QFT-8 346 → 345, QV-16 4198 → 4197 (geo 0.826× → 0.825×). Held-out CZ Hamiltonians 9937 / 38481 → 9935 / 38399, Clifford+T 4167 / 16972 → 4162 / 16907. None costlier; CX outputs byte-identical; `small.py` chip and all-to-all CZ unchanged. Time (paired with 0.4.25's wheel, medians of 5): chip CZ 1.10× geo (11.00 → 11.58 s summed), plugin CZ 1.17× (5.06 → 5.99 s); CX 0.96× / 0.97× (noise) |
 | 2026-12-13 | 0.4.25 | Aligned three-CX syntheses as a second compilation (`TwoQubitSynth::aligned`, `cx_templates(.., aligned)` in `two_qubit.rs`: CX; Rz_t(2b), SX_c; CX; SX_c·Rz_c(π/2 − 2a), Rz_t(−2c); CX, every CX on the same control, first among equal-cost templates; `SynthesisCache::aligned`, `made_three_gate_syntheses` in `lower.rs`; `beside_aligned`, `cheaper` in `passes.rs`): `compile` (plugin) and all-to-all CZ-like compile twice when the first synthesized a three-gate block; a chip compiles twice when its logical pipelines did; the aligned result kept only if cheaper in one count and no costlier in the other | Plugin CX QV-16 3164 → 3002 gates (Qiskit 3182), QV-8 554 → 542, Heisenberg 613 → 537 and 293 → 261; plugin CZ QV 4259 → 4198 and 698 → 683, adder-8 56 / 231 → 54 / 224, QFT-16 1244 → 1242. Chip CX QV-16 783 / 2781 → 735 / 2666, QV-8 515 → 511; chip CZ QV-16 4044 → 4036, Heisenberg-16 877 → 868. All-to-all CZ Heisenberg 877 → 868, 1796 → 1738. `small.py` chip CX 3386 → 3382, all-to-all CZ 4121 → 4111, chip CZ 5396 → 5382. Held-out, all-to-all CX: unchanged. None costlier; Qiskit rows identical. Plugin geo all gates vs Qiskit 0.836× → 0.819× (CX), 0.830× → 0.826× (CZ); chip QCC 0.784× → 0.781× (CX). Time (paired with 0.4.24's wheel, medians of 5): chip 1.29× CX, 1.30× CZ; plugin 1.39× / 1.67×; all-to-all CX 1.02× (same outputs), CZ 1.16× |
 | 2026-12-11 | 0.4.24 | Results for CX settled (`settled`, `settles` in `passes.rs`; `device.rs`): `compile` (the Qiskit plugin's entry) and the chip's cheapest candidate optimized again (`on_the_same_pairs` / `on_physical_qubits`) while strictly cheaper, at most 4 times; not for CZ-like gates (their rounds already run) nor all-to-all | Plugin CX: QV-16 3203 → 3164 gates (Qiskit alone 3182: was the one plugin row worse than Qiskit), QV-8 560 → 554, Heisenberg-16 625 → 613, Hamiltonian-8 425 → 424 CXs; 8 of 16 rows cheaper (10876 → 10810 gates). Chip CX: 8 of 16 rows cheaper (10021 → 10001 gates; Hamiltonian-16 1959 → 1953, Heisenberg 267 → 263, 559 → 555, QAOA-8 233 → 231). Held-out chip CX 19 of 34 cheaper (14392 / 29186 → 14387 / 29143); `small.py` chip CX 1068 / 3401 → 1067 / 3386. None costlier anywhere; CZ and all-to-all outputs byte-identical. Time (paired wheels, medians of 5): chip CX 1.09× and 1.18× in two runs (GHZ/Heisenberg +0.2–4 ms), plugin CX 1.25×/1.27×, held-out CX 1.03× (3 reps), small chip CX 1.07×; CZ 0.99×/1.02× |
 | 2026-12-09 | 0.4.23 | Exact speed-ups of `synthesize_on` (`pauli_network.rs`), for the windows of 0.4.22: the chip tail (`clifford_on`) prices pairs by counts (`Sink`, `Counts`) and makes only the winner's gates; `Locals` and `Tree` in place of `Vec`s in `to_z` / `to_x` / `steiner_tree`; a per-image bound `max(qubits beyond t, farthest distance)` (`gathering_bound`) skipping images within a row (`pair_within`); commuting `layers` recomputed only when a rotation leaves (Cliffords preserve commutation) | 100 of 100 compilations byte-identical (32 chip rows, 68 held-out). Paired wheels, medians of 5: chip rows 0.938× CX (3.91 → 3.48 s summed), 0.956× CZ; held-out Hamiltonians 0.908× / 0.974×, Clifford+T 0.893× / 0.959×; Hamiltonian-16 CX 1.76 → 1.48 s, CZ 4.01 → 3.63 s; held-out Clifford+T-16 CX 905 → 711 ms; QV-16 CX 524 → 516 ms. Clifford+T-16 CX instructions 28.4 → 23.5 G |
@@ -257,6 +264,16 @@ Plugin and chip rows of `plugin.py` / `device.py` (16 each, CX and CZ), old 0.4.
 - **All-to-all with CX**: no row of the benchmark, `small.py` or the held-out sets changed, at 1.18× the time; not done (CZ-like only).
 - **Ties**: the first version kept the aligned result on equal cost (chip CX QAOA-16, all-to-all CX QV changed bytes for the same counts); now kept only if cheaper in one count.
 
+**Reading results again in another order (`passes.rs` `read_again_late`, `device.rs`, 2026-12-15)**
+Chip rows of `device.py` (16 per gate set), 0.4.25 totals: CZ 4097 / 17697, CX 4077 / 9882. First prototype: `_core.compile` (the plugin's entry, which already includes `beside_aligned`) run on QCC's chip output in other gate orders.
+- **Orders, with `_core.compile`**: CZ totals same order 17613, Qiskit's DAG order 17615, as early as possible (ASAP layers) 17628, as late as possible (ALAP) 17595; QFT-16 1351 / 1353 / 1366 / 1341. CX 9882 in every order but ALAP (9877: QAOA-8 231 → 226).
+- **Which half of the gain**: with the usual cache only, same order 17693 and ALAP 17690 (QFT-16 stays 1421 either way); with the aligned cache only, 17613 and 17595. The aligned syntheses on the physical stage are most of it; the late order adds 18 gates (QFT-16 1351 → 1341, Clifford+T-16 2690 → 2685, Hamiltonian-16 3833 → 3830).
+- **Sequences of readings** (on the chip, inside `compile_for_device`): aligned same order then aligned ALAP from the result 17614; all four (aligned / usual × same / ALAP) repeated while cheaper (≤ 4 times) 17614 in 13.2 s against 10.5 s for one ALAP reading (single unpaired runs); ALAP repeated while cheaper 17594 (same as once). The first reading kept decides the fixed point; ALAP alone, once, is best. Shipped that.
+- **The usual syntheses, late order** (no aligned cache): CZ 17690, CX 9877; dropped for the aligned cache (17594).
+- **With CX** (the reading after `settled`): only QAOA-8 231 → 226 of 16 rows, held-out not measured; not done (CX keeps byte-identical outputs and time).
+- **All to all with CZ** (`compile_relabelling`, every family at 8 / 16 / 32): 1 gate in 30751 (Heisenberg-8 398 → 397) for 1.2× the time; not done. `small.py` chip and all-to-all CZ: unchanged.
+- **Ruled out**: the 2026-12-11 note that `_core.compile` on the chip CZ QFT-16 in file order gives 1421 again is no longer true after 0.4.25 (1351): its aligned second compilation is what finds it. The gain is not from settling CZ in the old sense (rerun with the usual cache: 17693, 4 gates).
+
 **CZ devices (`passes.rs`, `until_fixed_point`)**
 - **Rounds without the last-pass single-qubit shift, then one final full pass ("mode 2")** (2026-11-03). Hamiltonian-16 4430 gates in 4896 ms against mode 1's 4572 in 4445 ms. But it was worse on Clifford+T-8 (229 vs 227), QAOA-16 (713 vs 704), QAOA-8 (363 vs 360), Hamiltonian-8 (1334 vs 1333) and slightly worse on CX rows. Mode 1 shipped.
 - **Per-CZ H-side orientation** (2026-11-03, Python prototype on device output plus one recompile). Choose which qubit of each CZ takes the H, scored by "neighbouring runs become diagonal" or by √X count. Gates against a plain second pass:
@@ -335,6 +352,9 @@ Plugin and chip rows of `plugin.py` / `device.py` (16 each, CX and CZ), old 0.4.
 - **External research, 2026-12-13** (after the measured weakness): QCC's usual three-CX template is Vatan and Williams' (arXiv:quant-ph/0308006, PRA 69, 032315), whose middle CX is turned around; Qiskit's `TwoQubitBasisDecomposer` applies its basis gate on a fixed qubit order. No paper on choosing the orientation in context was found in one search; the shipped template was derived here (Weyl point checked by `aligned_templates_reach_their_points`).
 - **Orientation chosen per block in context** (2026-12-13): see Next 1; it needs a cost that sees the neighbours, which the isolated synthesis does not.
 
+- **External research, 2026-12-15** (two searches, after finding the measured weakness by experiment): Qiskit 2.5 replaced `ConsolidateBlocks` + `UnitarySynthesis` with a new default two-qubit resynthesis at levels 2–3 (release notes; 2–3× faster on Benchpress) — not read in detail; worth reading for its decomposition choice before Next 1. arXiv:2602.12831 (depth-optimal compilation of logical Clifford circuits by peephole), arXiv:2601.20871 (pulse-level fidelity of gate-level passes on IQM's CZ chip): no technique that beats a measured weakness here. Not tried.
+- **Random topological orders as several readings** (2026-12-15): each reading costs a chip candidate's rounds; ALAP alone, once (17594), beat every combination of readings tried (17614). Not tried beyond those four (Next 2).
+
 ## Method lessons
 
 - **Timing on the VM.**
@@ -392,4 +412,7 @@ Plugin and chip rows of `plugin.py` / `device.py` (16 each, CX and CZ), old 0.4.
 - **Don't rebuild the editable wheel while benchmarks run** (2026-12-13): each `heldout.py` / `small.py` process loads the extension at start, so a `maturin develop` mid-run mixes builds; edit sources freely, build after.
 - **Predictors from the first compilation** (2026-12-13): an `AtomicBool` in the shared `SynthesisCache` set when any synthesis needs three gates gives an exact skip (no three-gate synthesis, same result) and, read right after the logical pipelines, a cheap gate on a chip. Check the exact skip's hit rate per target before relying on it: all-to-all it skipped most rows, on a chip almost none.
 
+- **Re-check old "nothing there" verdicts after a release** (2026-12-15): rerunning `_core.compile` on QCC's own chip output (the 2026-12-11 check) found 84 CZ gates that 0.4.25's aligned syntheses had made reachable; then a throwaway switch (`QCC_FIN`, aligned / usual × same / late) inside `compile_for_device` decomposed the gain in four runs of `device.py`-style loops (about 2 minutes each).
+- **Not every guard can be mutation-checked** (2026-12-15): dropping `read_again_late`'s "only if cheaper" passed the tests; over 180 random 4-qubit CZ circuits (and the benchmark rows) the late reading was never costlier. The guard stays as the safety net; the test checks equivalence, pairs and never-costlier against what it was given.
+- **Python env** (2026-12-15): `pip install ".[dev]"` after `maturin develop` replaces the editable install with a built copy; `maturin develop` needs `VIRTUAL_ENV` set when the venv is not activated in the same shell call.
 - **qevedo.com not rebuilt after 0.4.25** (2026-12-13): 0.4.25 is on PyPI (Release run 49097620169: publish and GitHub release succeeded) and qevedo.com commit 8777af5 is on master, but no "pages build and deployment" run started within 40 minutes, so the live pages still serve 605fbb8 (byte-identical to it; the domain now answers through Cloudflare with a valid certificate, so the live check itself works). The Pages API (`pages/builds`) is refused by this environment's proxy; check `actions/runs` of qevedo.com and compare the live page with `git show <sha>:benchmarks/index.html`. The next run should check whether 8777af5 deployed.

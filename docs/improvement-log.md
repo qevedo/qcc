@@ -8,6 +8,65 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-15 — CZ results read again in another order (0.4.26)
+
+**What.** `core/src/passes.rs`: `as_late_as_possible` puts a circuit's
+instructions in another topological order, each as late as the
+instructions after it on its qubits and classical bits allow (layers from
+the end, original order within a layer). `read_again_late` optimizes a
+final result once more from that order, with an aligned
+`SynthesisCache`, and keeps it only if `cheaper` (no costlier in either
+count, cheaper in one); only for CZ-like devices other than CX (where
+`settles` is false and `aligns` true). `compile` (the Qiskit plugin's
+entry) applies it after `beside_aligned`; `core/src/device.rs`:
+`compile_for_device` applies it to the chosen result through
+`on_physical_qubits` (rounds and turning gates around included). Tests:
+`gates_as_late_as_possible_keep_the_circuit_and_each_wire_in_order`
+(per-wire order with measures and a barrier, unitary, not vacuous; fails
+when a layer reads only one wire), `reading_again_late_keeps_the_circuit_and_never_costs_more`
+(CZ and CX, equivalence, pairs, never costlier, CX unchanged, some CZ
+cheaper), and `repeated_rounds_…` states the new composition of
+`compile` exactly.
+
+**Why.** Rerunning the plugin's entry on QCC's own chip output (the
+2026-12-11 check, which then found nothing for CZ) now took the chip CZ
+QFT-16 from 1421 to 1351 gates: 0.4.25's aligned syntheses, on the
+physical stage, reach a fixed point the rounds of `until_fixed_point`
+cannot. Next 2 (gate order as a CZ candidate) said the order matters too;
+a prototype over four orders found ALAP best (1340). This is a measured
+weakness (QCC alone on the chip at 1421 against 1242 for Qiskit + QCC),
+checkable end to end today, at the cost of one more optimization of one
+circuit; consolidation (Next 3) costs a whole pipeline for similar rows.
+
+**Measured** (4-vCPU Xeon VM, Qiskit 2.6.0; `device.py`, `plugin.py`,
+`heldout.py` CX and CZ both families, `small.py` chip and all-to-all CZ,
+`check.py`, all complete, every output state- or unitary-checked). Chip
+CZ: QFT-16 353 / 1421 → 353 / 1340 (Qiskit 380 / 2022), Clifford+T-16
+2699 → 2685, Hamiltonian-16 3833 → 3830, Hamiltonian-8 730 → 726,
+Heisenberg-8 398 → 397; geo all gates over Qiskit 0.789× → 0.786×.
+Plugin CZ: Hamiltonian-8 354 / 1283 → 351 / 1261, Heisenberg-16 844 →
+838, Clifford+T-16 2437 → 2434, QFT-8 346 → 345, QV-16 4198 → 4197
+(0.826× → 0.825×). Held-out CZ: Hamiltonians 9937 / 38481 → 9935 /
+38399, Clifford+T 4167 / 16972 → 4162 / 16907. No row costlier; held-out
+CX, `small.py` and `check.py` unchanged; CX outputs byte-identical. Time
+(two workers, 0.4.25's wheel against the new build, interleaved, one
+warm-up, medians of 5): chip CZ 1.10× geo (11.00 → 11.58 s summed; QFT-16
+605 → 738 ms), plugin CZ 1.17× (5.06 → 5.99 s); chip CX 0.96×, plugin CX
+0.97× (same code path: noise). Core 143 tests, Python 219, the
+WebAssembly build.
+
+**Learned.** Most of the gain is the aligned syntheses on the physical
+stage (CZ 17697 → 17613 in the same order), the order adds the rest
+(→ 17595); the usual syntheses in any order find 4–7 gates. Sequences of
+readings were worse than ALAP once (17614): the first reading kept decides
+the fixed point. With CX only QAOA-8 changed (231 → 226), all to all 1 gate
+in 30751: not done there.
+
+**Next.** The orientation chosen per block inside one compilation (the
+time of 0.4.25 and this); other gate orders (random topological ones) and
+the late order before routing; the chip CZ QFT-16, still 1340 against
+1242 through Qiskit's routing.
+
 ## 2026-12-13 — Aligned three-CX syntheses as a second compilation (0.4.25)
 
 **What.** `core/src/two_qubit.rs`: `TwoQubitSynth::aligned` puts two more
