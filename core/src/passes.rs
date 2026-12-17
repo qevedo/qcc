@@ -3,7 +3,7 @@
 //! `phase_folding`). Matches
 //! `qevedo/compiler/passes/{optimize,resynthesize,base}.py`.
 
-use crate::commuting_blocks::{carry_through, gather_blocks};
+use crate::commuting_blocks::{carry_through, gather_blocks_counting};
 use crate::gates::{is_known_gate, matrix_1q, matrix_2q, signature};
 use crate::hashing::FastMap;
 use crate::ir::{Instruction, NON_GATES, cost, identical};
@@ -367,24 +367,29 @@ pub(crate) fn pair_matrix<'a>(
 ) -> Option<M4> {
     let mut out = M4::IDENTITY;
     for inst in instructions {
-        let m = if inst.qubits.len() == 1 {
-            let g = matrix_1q(&inst.name, &inst.params)?;
-            if inst.qubits[0] == pair[0] {
-                kron(&g, &M2::IDENTITY)
-            } else {
-                kron(&M2::IDENTITY, &g)
-            }
-        } else {
-            let g = matrix_2q(&inst.name, &inst.params)?;
-            if inst.qubits[0] == pair[0] {
-                g
-            } else {
-                g.swapped()
-            }
-        };
-        out = m * out;
+        out = pair_gate(pair, inst)? * out;
     }
     Some(out)
+}
+
+/// The unitary of one instruction on the qubits of `pair`, as
+/// [`pair_matrix`] multiplies it in; None if it has no matrix.
+pub(crate) fn pair_gate(pair: [usize; 2], inst: &Instruction) -> Option<M4> {
+    Some(if inst.qubits.len() == 1 {
+        let g = matrix_1q(&inst.name, &inst.params)?;
+        if inst.qubits[0] == pair[0] {
+            kron(&g, &M2::IDENTITY)
+        } else {
+            kron(&M2::IDENTITY, &g)
+        }
+    } else {
+        let g = matrix_2q(&inst.name, &inst.params)?;
+        if inst.qubits[0] == pair[0] {
+            g
+        } else {
+            g.swapped()
+        }
+    })
 }
 
 enum Item {
@@ -741,8 +746,9 @@ pub fn compile(
         }
         settled(out, |out| on_the_same_pairs(out, &native, cache))
     };
-    let out = beside_aligned(&native, with, |out| cost(out))?;
-    read_again_late(out, &native, |late, cache| {
+    let cache = SynthesisCache::new();
+    let out = beside_aligned(&native, &cache, with, |out| cost(out))?;
+    read_again_late(out, &native, &cache, |late, cache| {
         on_the_same_pairs(late, &native, cache)
     })
 }
@@ -758,8 +764,9 @@ pub(crate) fn aligns(native: &[String]) -> bool {
 
 /// `compile(cache)` with the usual syntheses, then, if [`aligns`] allows and
 /// the usual compilation synthesized a unitary with three two-qubit gates
-/// (else the aligned one would be the same), with a
-/// [`SynthesisCache::aligned`]: the aligned result is kept when it needs no
+/// (else the aligned one would be the same), with an aligned cache sharing
+/// `cache`'s CX counts ([`SynthesisCache::aligned_beside`]): the aligned
+/// result is kept when it needs no
 /// more two-qubit gates and no more gates in all (by `cost_of`), and
 /// differs; the usual one otherwise, so no circuit gets costlier.
 ///
@@ -767,15 +774,15 @@ pub(crate) fn aligns(native: &[String]) -> bool {
 /// cores busy with its own candidates.
 pub(crate) fn beside_aligned<T: PartialEq>(
     native: &[String],
+    cache: &SynthesisCache,
     compile: impl Fn(&SynthesisCache) -> Result<T, String>,
     cost_of: impl Fn(&T) -> (usize, usize),
 ) -> Result<T, String> {
-    let cache = SynthesisCache::new();
-    let usual = compile(&cache)?;
+    let usual = compile(cache)?;
     if !aligns(native) || !cache.made_three_gate_syntheses() {
         return Ok(usual);
     }
-    match compile(&SynthesisCache::aligned()) {
+    match compile(&cache.aligned_beside()) {
         Ok(aligned) if cheaper(cost_of(&aligned), cost_of(&usual)) => Ok(aligned),
         _ => Ok(usual),
     }
@@ -831,7 +838,8 @@ pub(crate) fn settled(
 
 /// `out`, a final result for `native`, optimized once more by `again` from
 /// its gates in another order ([`as_late_as_possible`]) and with aligned
-/// three-CX syntheses ([`SynthesisCache::aligned`]), and kept if cheaper
+/// three-CX syntheses (an aligned cache sharing the CX counts of `cache`,
+/// the compilation's own: [`SynthesisCache::aligned_beside`]), and kept if cheaper
 /// (no costlier in either count, cheaper in one); `out` otherwise, so no
 /// circuit gets costlier. Only for CZ-like devices other than CX, whose
 /// results the rounds of [`until_fixed_point`] have left at a fixed point
@@ -858,12 +866,13 @@ pub(crate) fn settled(
 pub(crate) fn read_again_late(
     out: Vec<Instruction>,
     native: &[String],
+    cache: &SynthesisCache,
     again: impl FnOnce(&[Instruction], &SynthesisCache) -> Result<Vec<Instruction>, String>,
 ) -> Result<Vec<Instruction>, String> {
     if settles(native) || !aligns(native) {
         return Ok(out);
     }
-    let late = again(&as_late_as_possible(&out), &SynthesisCache::aligned())?;
+    let late = again(&as_late_as_possible(&out), &cache.aligned_beside())?;
     Ok(if cheaper(cost(&late), cost(&out)) {
         late
     } else {
@@ -1067,7 +1076,7 @@ pub fn compile_relabelling(
     if settles(&native) {
         return with(&SynthesisCache::new());
     }
-    beside_aligned(&native, with, |(out, _)| cost(out))
+    beside_aligned(&native, &SynthesisCache::new(), with, |(out, _)| cost(out))
 }
 
 /// The cheapest of [`pipeline`], for CX-like devices [`pipeline`] through
@@ -1410,7 +1419,7 @@ fn pipeline(
     // gathered blocks leave generic single-qubit gates behind. As for the
     // Pauli network (`best_pipeline`), the gathered circuit is kept only
     // when it needs no more of either.
-    let gathered = gather_blocks(current.clone(), permute);
+    let gathered = gather_blocks_counting(current.clone(), permute, cache.cx_counts());
     if gathered == current {
         let (out, wires, _) = finish(current);
         return Ok((out, wires));
@@ -1570,7 +1579,8 @@ mod tests {
                     let first = on_the_same_pairs(&circuit, &native, &fresh()).unwrap();
                     assert_eq!(first, with_rotation_pairs(once.clone(), &bases));
                 }
-                let (plain, aligned) = (usual(&fresh()), usual(&SynthesisCache::aligned()));
+                let first = fresh();
+                let (plain, aligned) = (usual(&first), usual(&first.aligned_beside()));
                 let chosen = if super::cheaper(cost(&aligned), cost(&plain)) {
                     aligned
                 } else {
@@ -1579,7 +1589,10 @@ mod tests {
                 let again = |late: &[Instruction], cache: &SynthesisCache| {
                     on_the_same_pairs(late, &native, cache)
                 };
-                assert_eq!(out, read_again_late(chosen, &native, again).unwrap());
+                assert_eq!(
+                    out,
+                    read_again_late(chosen, &native, &first, again).unwrap()
+                );
                 cheaper += usize::from(cost(&out) < cost(&once));
             }
             if through_cx(&native).is_some() {
@@ -1713,7 +1726,7 @@ mod tests {
                 let again = |late: &[Instruction], cache: &SynthesisCache| {
                     on_the_same_pairs(late, &native, cache)
                 };
-                let read = read_again_late(out.clone(), &native, again).unwrap();
+                let read = read_again_late(out.clone(), &native, &fresh(), again).unwrap();
                 assert!(dense_equal_up_to_phase(
                     &circuit_unitary(&read, 4),
                     &circuit_unitary(&circuit, 4),

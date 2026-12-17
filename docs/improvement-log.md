@@ -8,6 +8,63 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-17 — Gathering's CX counts remembered, the same outputs (0.4.27)
+
+**What.** `core/src/lower.rs`: `CxCounts`, the CX counts of two-qubit
+unitaries by the bits of the unitary, shared by the threads of a
+compilation through its `SynthesisCache` (`cx_counts`), and by the aligned
+second compilation and the late reading (`SynthesisCache::aligned_beside`,
+used by `beside_aligned`, `read_again_late` and `compile_for_device`).
+`core/src/commuting_blocks.rs`: `gather_blocks_counting` prices cuts with
+those counts; within one gathering (`gather_at`), `Crossings` remembers
+each commutation check by the blocker and the crossed gates' indices, each
+gate's unitary on the pair is made once, and the joined blocks from one
+first cut to each last are multiplied out in one pass (`joined`), in the
+same order as `pair_matrix` (now built from `pair_gate`), so the same
+bits. `gather_blocks` keeps the plain path, which the tests compare with.
+New `benchmarks/compilation/paired.py`: two builds side by side over 300
+compilations, hashes and interleaved medians. Tests:
+`remembered_cx_counts_are_the_counts` (0–3 CX unitaries, four threads
+sharing one memo, each twice), `remembering_counts_and_crossings_changes_nothing`
+(300 random circuits, both `permute`, one memo for all, outputs identical
+to the plain path; fails with the joined product taken before its gate is
+multiplied in, and with crossings keyed by the blocker and one gate).
+
+**Why.** The last two releases made the chip 1.29× and 1.10× slower for
+their gates; Next 1 asked for time. A callgrind profile of the whole
+`compile_for_device` (inputs dumped from Python, a throwaway driver) on
+the chip's 8-qubit Hamiltonian with CZ found gathering's `cx_count` at
+19.8% of 24.5 G instructions (195 000 calls from `gather_at`, each a KAK),
+where the 2026-11-17 profile of one candidate had found 5.3% and a memo
+not worth it. A memo within the compilation hits 91% there (18 000
+distinct), and is exact. Then `crosses` (the 8×8 commutation checks,
+15%) repeated across cuts, and the cuts' products shared prefixes. This
+was chosen over consolidation (measured first, below) because it is
+exact and checkable byte for byte today.
+
+**Measured** (4-vCPU VM; `paired.py` against 0.4.26's wheel from PyPI,
+one warm-up, medians of 5). All 300 outputs byte-identical. New over old
+time, geometric means: chip CX 0.993×, CZ 0.961× (11.54 → 11.05 s);
+plugin CX 0.933×, CZ 0.966× (6.36 → 6.06 s); all to all CX 0.981×, CZ
+0.925×; held-out Hamiltonians CX 0.968× (15.02 → 14.32 s), CZ 0.920×
+(45.21 → 40.85 s); held-out Clifford+T 0.994× / 0.933×; `small.py`
+all-to-all 0.919× / 0.864×, chip 0.973× / 0.932×; all 300 0.942×
+(108.0 → 100.7 s). Largest: held-out Hamiltonian-13 CZ 3.27 → 2.32 s,
+chip Hamiltonian-8 CZ 0.81 → 0.65 s, small Clifford+T-4 CZ all to all
+42 → 15 ms. Slowest-looking: chip Clifford+T-16 CX 1.18× (0.81 → 0.96 s),
+0.967× when rerun with 11 repetitions (noise). Callgrind, one core, chip
+Hamiltonian-8 CZ: 24.47 G → 20.35 G (counts remembered) → 18.24 G
+(crossings) → 16.93 G (joined products). Core 145 tests, Python 219, the
+WebAssembly build, `check.py`.
+
+**Learned.** Profiles of one candidate miss work that repeats across
+candidates and rounds: gathering's counts were 5% of one candidate and a
+fifth of the compilation. Consolidation, measured again on top of 0.4.26,
+is mostly absorbed by 0.4.25–0.4.26 (see experiments.md).
+
+**Next.** The windowed candidates (10% of that row, 25–40% of Quantum
+Volume's), block synthesis (18%, already shared), SABRE (15%).
+
 ## 2026-12-15 — CZ results read again in another order (0.4.26)
 
 **What.** `core/src/passes.rs`: `as_late_as_possible` puts a circuit's

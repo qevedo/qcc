@@ -85,7 +85,8 @@ pub fn compile_for_device(
     let compile = |cache: &SynthesisCache| {
         compile_with(&instructions, &native, device, options, &Chip::USUAL, cache)
     };
-    let (usual, logical_three_gates) = compile(&SynthesisCache::new())?;
+    let cache = SynthesisCache::new();
+    let (usual, logical_three_gates) = compile(&cache)?;
     // Compiled again with aligned three-CX syntheses (see `beside_aligned`
     // in `passes.rs`), but only where the circuit on logical qubits needed
     // such syntheses: Quantum Volume, the Heisenberg chain and the QFT of
@@ -99,7 +100,7 @@ pub fn compile_for_device(
     let mut best = if !aligns(&native) || !logical_three_gates {
         usual
     } else {
-        let (aligned, _) = compile(&SynthesisCache::aligned())?;
+        let (aligned, _) = compile(&cache.aligned_beside())?;
         let cost_of = |c: &DeviceCircuit| cost(&c.instructions);
         if cheaper(cost_of(&aligned), cost_of(&usual)) {
             aligned
@@ -110,7 +111,7 @@ pub fn compile_for_device(
     // For CZ-like devices, the result optimized once more on its physical
     // qubits from another order of its gates, with aligned syntheses
     // (`read_again_late`): the 16-qubit QFT with CZ, 1421 → 1340 gates.
-    best.instructions = read_again_late(best.instructions, &native, |late, cache| {
+    best.instructions = read_again_late(best.instructions, &native, &cache, |late, cache| {
         on_physical_qubits(late, &native, device, cache)
     })?;
     Ok(best)

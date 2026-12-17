@@ -7,7 +7,7 @@ use crate::ir::{Inline, Instruction, NON_GATES, cost};
 use crate::linalg::{M2, M4};
 use crate::one_qubit::{Basis1q, bases_for, count_1q, synthesize_1q};
 use crate::passes::merge_single_qubit_runs;
-use crate::two_qubit::{Objective, Step, TwoQubitBasis, TwoQubitSynth, bases_2q};
+use crate::two_qubit::{Objective, Step, TwoQubitBasis, TwoQubitSynth, bases_2q, cx_count};
 use std::collections::HashSet;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -177,6 +177,44 @@ pub struct Lowering {
 /// Two-qubit syntheses by the bits of their unitary and their objective.
 type Memo2q = FastMap<([u64; 32], Objective), Vec<Instruction>>;
 
+/// How many CX-like gates two-qubit unitaries need ([`cx_count`]), by the
+/// bits of the unitary, for every thread of a compilation.
+///
+/// Gathering blocks through commuting gates (`commuting_blocks.rs`) prices
+/// every cut it could make by the CX counts of the blocks it would leave, a
+/// KAK decomposition each, and the pipeline gathers again on each candidate,
+/// in each of its two pipelines (direct and through CX), round after round
+/// (`until_fixed_point` in `passes.rs`), on circuits that differ little. On
+/// the 8-qubit Hamiltonian on the heavy-hex chip with CZ, its 195 000 counts
+/// were a fifth of the compilation's instructions, and all but 18 000 had
+/// been counted before in the same compilation. A count depends on the
+/// unitary alone, and the same bits give the same count, so remembering
+/// them changes no output.
+#[derive(Clone, Default)]
+pub struct CxCounts(Arc<Mutex<FastMap<[u64; 32], u8>>>);
+
+impl CxCounts {
+    /// [`cx_count`] of `m`, remembered.
+    pub fn count(&self, m: &M4) -> usize {
+        let key = key_2q(m);
+        let known = self.lock().get(&key).copied();
+        match known {
+            Some(count) => usize::from(count),
+            None => {
+                // Counted outside the lock: another thread may count the
+                // same unitary meanwhile, and insert the same number.
+                let count = cx_count(m);
+                self.lock().insert(key, count as u8);
+                count
+            }
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, FastMap<[u64; 32], u8>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// A [`Memo2q`] that the threads of a compilation share.
 type SharedMemo2q = Arc<Mutex<Memo2q>>;
 
@@ -195,6 +233,8 @@ type SharedMemo2q = Arc<Mutex<Memo2q>>;
 #[derive(Clone, Default)]
 pub struct SynthesisCache {
     memos: Arc<Mutex<FastMap<Vec<String>, SharedMemo2q>>>,
+    /// The CX counts that gathering asks for ([`CxCounts`]).
+    cx_counts: CxCounts,
     /// Whether its lowerings synthesize as [`TwoQubitSynth::aligned`].
     aligned: bool,
     /// Whether a lowering sharing it made a synthesis with three or more
@@ -216,6 +256,22 @@ impl SynthesisCache {
             aligned: true,
             ..SynthesisCache::default()
         }
+    }
+
+    /// A cache like [`SynthesisCache::aligned`] that shares this one's
+    /// [`CxCounts`]: a count depends on the unitary alone, not on how it
+    /// will be synthesized, so the second compilation of `beside_aligned`
+    /// (`passes.rs`) and its devices' counterpart find the first's counts.
+    pub fn aligned_beside(&self) -> SynthesisCache {
+        SynthesisCache {
+            cx_counts: self.cx_counts.clone(),
+            ..SynthesisCache::aligned()
+        }
+    }
+
+    /// The CX counts of this compilation, shared by all its threads.
+    pub fn cx_counts(&self) -> &CxCounts {
+        &self.cx_counts
     }
 
     /// Whether any lowering sharing this cache synthesized a unitary with
@@ -568,6 +624,40 @@ fn bad_params(inst: &Instruction) -> String {
 mod tests {
     use super::*;
     use crate::testing::{RandomUnitary, Rng};
+
+    #[test]
+    fn remembered_cx_counts_are_the_counts() {
+        // Unitaries needing 0 to 3 CXs (products of fewer gates), counted
+        // on four threads sharing one memo, each unitary twice.
+        use crate::gates::matrix_2q;
+        use crate::linalg::kron;
+        let mut rng = Rng::new(43);
+        let cx = matrix_2q("cx", &[]).unwrap();
+        let local = |rng: &mut Rng| kron(&rng.unitary2(), &rng.unitary2());
+        let mut unitaries = Vec::new();
+        for _ in 0..30 {
+            let mut u = local(&mut rng);
+            unitaries.push(u);
+            for _ in 0..3 {
+                u = local(&mut rng) * cx * u;
+                unitaries.push(u);
+            }
+        }
+        let counts = CxCounts::default();
+        let found: Vec<Vec<usize>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| unitaries.iter().map(|u| counts.count(u)).collect()))
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let expected: Vec<usize> = unitaries.iter().map(cx_count).collect();
+        for counted in found {
+            assert_eq!(counted, expected);
+        }
+        let again: Vec<usize> = unitaries.iter().map(|u| counts.count(u)).collect();
+        assert_eq!(again, expected);
+        assert!((0..4).all(|c| expected.contains(&c)));
+    }
 
     #[test]
     fn shared_syntheses_are_found_by_other_lowerings_and_change_nothing() {

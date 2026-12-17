@@ -38,10 +38,12 @@
 //! start of the next one back, so that the two blocks join.
 
 use crate::gates::{is_known_gate, matrix_1q, matrix_2q};
+use crate::hashing::FastMap;
 use crate::ir::Instruction;
 use crate::linalg::{C, M2, M4, kron};
+use crate::lower::CxCounts;
 use crate::one_qubit::{Basis1q, synthesize_1q};
-use crate::passes::pair_matrix;
+use crate::passes::{pair_gate, pair_matrix};
 use crate::two_qubit::cx_count;
 
 /// How many blockers a pair of gates may have between them: more are rarely
@@ -62,6 +64,30 @@ type M8 = [[C; 8]; 8];
 /// apart moved out of the way, where they commute and the joined block
 /// needs fewer two-qubit gates (see the module documentation).
 pub fn gather_blocks(instructions: Vec<Instruction>, permute: bool) -> Vec<Instruction> {
+    gather_blocks_with(instructions, permute, None)
+}
+
+/// [`gather_blocks`], with the CX counts of the blocks it prices kept in
+/// `counts` (a compilation's [`CxCounts`], shared by every gathering of it).
+/// Within each gathering, the commutation checks and the joined blocks'
+/// unitaries are also worked out once each. The result is the same, gate
+/// for gate: every remembered answer is what working it out again gives.
+pub(crate) fn gather_blocks_counting(
+    instructions: Vec<Instruction>,
+    permute: bool,
+    counts: &CxCounts,
+) -> Vec<Instruction> {
+    gather_blocks_with(instructions, permute, Some(counts))
+}
+
+/// [`gather_blocks`] working everything out each time it is needed
+/// (`remembered` None, the plain path the tests compare with), or
+/// [`gather_blocks_counting`].
+fn gather_blocks_with(
+    instructions: Vec<Instruction>,
+    permute: bool,
+    remembered: Option<&CxCounts>,
+) -> Vec<Instruction> {
     let mut insts = instructions;
     // Each gathering is judged on its own, so in principle a blocker moved
     // out of one block could later gather its own block back across it:
@@ -69,7 +95,7 @@ pub fn gather_blocks(instructions: Vec<Instruction>, permute: bool) -> Vec<Instr
     let mut budget = insts.len();
     let mut i = 0;
     while i < insts.len() {
-        i = match gather_at(&mut insts, i, permute) {
+        i = match gather_at(&mut insts, i, permute, remembered) {
             Some(next) if budget > 0 => {
                 budget -= 1;
                 next
@@ -99,7 +125,12 @@ fn on_pair(inst: &Instruction, pair: [usize; 2]) -> bool {
 
 /// Gather the block of the two-qubit gate at `i` with the previous one on its
 /// pair, if that pays; returns where to continue.
-fn gather_at(insts: &mut Vec<Instruction>, i: usize, permute: bool) -> Option<usize> {
+fn gather_at(
+    insts: &mut Vec<Instruction>,
+    i: usize,
+    permute: bool,
+    remembered: Option<&CxCounts>,
+) -> Option<usize> {
     if !two_qubit_gate(&insts[i]) {
         return None;
     }
@@ -159,15 +190,33 @@ fn gather_at(insts: &mut Vec<Instruction>, i: usize, permute: bool) -> Option<us
     // Each cut's cost is that of three ranges, and the cuts share their
     // outer ranges: each range's cost is worked out once (its unitary and
     // CX count are the same every time, so remembering them changes no
-    // choice).
-    let costs = std::cell::RefCell::new(std::collections::HashMap::new());
+    // choice). So is each gate's unitary on the pair.
+    let gates = std::cell::RefCell::new(FastMap::default());
+    let gate = |k: usize| -> Option<M4> {
+        *gates
+            .borrow_mut()
+            .entry(k)
+            .or_insert_with(|| pair_gate(pair, &insts[k]))
+    };
+    let costs = std::cell::RefCell::new(FastMap::default());
+    let priced = |m: Option<M4>| {
+        m.map(|m| match remembered {
+            Some(counts) => counted_cx_cost(&m, permute, |m| counts.count(m)),
+            None => cx_cost(&m, permute),
+        })
+    };
     let cost = |range: std::ops::Range<usize>| -> Option<usize> {
         let key = (range.start, range.end);
         if let Some(&known) = costs.borrow().get(&key) {
             return known;
         }
-        let members = range.filter(|&k| is_member(k)).map(|k| &insts[k]);
-        let known = pair_matrix(pair, members).map(|m| cx_cost(&m, permute));
+        let mut members = range.filter(|&k| is_member(k));
+        let product = match remembered {
+            // As `pair_matrix` multiplies the members in, so the same bits.
+            Some(_) => members.try_fold(M4::IDENTITY, |out, k| Some(gate(k)? * out)),
+            None => pair_matrix(pair, members.map(|k| &insts[k])),
+        };
+        let known = priced(product);
         costs.borrow_mut().insert(key, known);
         known
     };
@@ -182,16 +231,21 @@ fn gather_at(insts: &mut Vec<Instruction>, i: usize, permute: bool) -> Option<us
     // gates changes only their order, so no instruction is copied until the
     // chosen order replaces the region.
     let region: Vec<usize> = (start..end + 1).collect();
+    // Whether a blocker commutes with the gates it crosses, by the blocker
+    // and the crossed gates' indices: the cuts ask again and again (a
+    // blocker moved left crosses the same gates whichever cut on the right
+    // is tried), and the answer depends on those gates alone.
+    let crossings = Crossings::new(remembered.is_some());
     let moved = |first: usize, last: usize| -> Option<Vec<usize>> {
         (0..=blockers.len()).rev().find_map(|split| {
             let mut work = region.clone();
             for &b in &blockers[..split] {
-                if !move_blocker(&mut work, insts, b, first, pair, true) {
+                if !move_blocker(&mut work, insts, b, first, pair, true, &crossings) {
                     return None;
                 }
             }
             for &b in blockers[split..].iter().rev() {
-                if !move_blocker(&mut work, insts, b, last, pair, false) {
+                if !move_blocker(&mut work, insts, b, last, pair, false, &crossings) {
                     return None;
                 }
             }
@@ -202,8 +256,8 @@ fn gather_at(insts: &mut Vec<Instruction>, i: usize, permute: bool) -> Option<us
     // Quantum Volume's generic blocks, never): stop before any synthesis or
     // copying. The gates they carry do not change what they cross.
     let crossing = |p: usize, range: std::ops::Range<usize>| {
-        let crossed = range.filter(|&k| is_member(k)).map(|k| &insts[k]).collect();
-        crosses(&insts[p], crossed, pair)
+        let crossed: Vec<usize> = range.filter(|&k| is_member(k)).collect();
+        crossings.crosses(insts, p, crossed, pair)
     };
     (0..=blockers.len()).find(|&split| {
         blockers[..split].iter().all(|&p| crossing(p, h..p))
@@ -212,10 +266,30 @@ fn gather_at(insts: &mut Vec<Instruction>, i: usize, permute: bool) -> Option<us
     let current = cost(start..blockers[0])? + cost(blockers[blockers.len() - 1] + 1..end + 1)?;
     let firsts: Vec<usize> = (start..h + 1).filter(|&k| is_member(k)).collect();
     let lasts: Vec<usize> = (i..end + 1).filter(|&k| is_member(k)).collect();
+    let lasts = &lasts[..lasts.len().min(CUTS)];
+    // The joined blocks from one first to each last: products of the same
+    // members in the same order, each the one before it with more gates
+    // multiplied in, so worked out in one pass from the first to the
+    // furthest last, as `cost` would one by one.
+    let joined = |first: usize| {
+        let mut product = Some(M4::IDENTITY);
+        let mut next = lasts.iter().peekable();
+        for k in first..lasts[lasts.len() - 1] + 1 {
+            if is_member(k) {
+                product = product.and_then(|out| Some(gate(k)? * out));
+            }
+            if next.next_if_eq(&&k).is_some() {
+                costs.borrow_mut().insert((first, k + 1), priced(product));
+            }
+        }
+    };
     // The cheapest cut, the widest on ties.
     let mut best: Option<(usize, Vec<usize>)> = None;
     for &first in firsts.iter().skip(firsts.len().saturating_sub(CUTS)) {
-        for &last in lasts.iter().take(CUTS).rev() {
+        if remembered.is_some() {
+            joined(first);
+        }
+        for &last in lasts.iter().rev() {
             let total = cost(start..first)? + cost(first..last + 1)? + cost(last + 1..end + 1)?;
             if total >= best.as_ref().map_or(current, |b| b.0) {
                 continue;
@@ -246,6 +320,7 @@ fn move_blocker(
     anchor: usize,
     pair: [usize; 2],
     leftward: bool,
+    crossings: &Crossings,
 ) -> bool {
     let position = |work: &[usize], tag: usize| {
         work.iter()
@@ -253,8 +328,7 @@ fn move_blocker(
             .expect("an index of the region")
     };
     let (p, a) = (position(work, blocker), position(work, anchor));
-    let gate = &insts[blocker];
-    let mut reach: Vec<usize> = gate
+    let mut reach: Vec<usize> = insts[blocker]
         .qubits
         .iter()
         .filter(|q| !pair.contains(q))
@@ -273,7 +347,7 @@ fn move_blocker(
             if !on_pair(x, pair) {
                 return false;
             }
-            crossed.push(x);
+            crossed.push(work[k]);
         } else if x.qubits.iter().any(|q| reach.contains(q)) {
             if !x.is_gate() {
                 return false;
@@ -285,7 +359,7 @@ fn move_blocker(
     if leftward {
         crossed.reverse();
     }
-    if !crosses(gate, crossed, pair) {
+    if !crossings.crosses(insts, blocker, crossed, pair) {
         return false;
     }
     carried.sort_unstable();
@@ -302,13 +376,57 @@ fn move_blocker(
     true
 }
 
+/// Answers of [`crosses`] within one gathering (`gather_at`), by the
+/// blocker's index and the crossed gates' indices in time order, into the
+/// instructions as they stand during it; or, if not `remembering`, none.
+struct Crossings {
+    remembering: bool,
+    known: std::cell::RefCell<FastMap<(usize, Vec<usize>), bool>>,
+}
+
+impl Crossings {
+    fn new(remembering: bool) -> Crossings {
+        Crossings {
+            remembering,
+            known: Default::default(),
+        }
+    }
+
+    /// [`crosses`] for `insts[blocker]` and the gates `crossed` (indices
+    /// into `insts`, in time order), remembered.
+    fn crosses(
+        &self,
+        insts: &[Instruction],
+        blocker: usize,
+        crossed: Vec<usize>,
+        pair: [usize; 2],
+    ) -> bool {
+        let gates = |crossed: &[usize]| crossed.iter().map(|&k| &insts[k]).collect();
+        if !self.remembering {
+            return crosses(&insts[blocker], gates(&crossed), pair);
+        }
+        let key = (blocker, crossed);
+        if let Some(&known) = self.known.borrow().get(&key) {
+            return known;
+        }
+        let answer = crosses(&insts[blocker], gates(&key.1), pair);
+        self.known.borrow_mut().insert(key, answer);
+        answer
+    }
+}
+
 /// How many CX-like gates the resynthesis will spend on a block: with
 /// `permute`, it may synthesize SWAP·U instead and elide the SWAP.
 fn cx_cost(m: &M4, permute: bool) -> usize {
-    let direct = cx_count(m);
+    counted_cx_cost(m, permute, cx_count)
+}
+
+/// [`cx_cost`], with the counts from `count` ([`cx_count`] or a memo of it).
+fn counted_cx_cost(m: &M4, permute: bool, count: impl Fn(&M4) -> usize) -> usize {
+    let direct = count(m);
     if permute {
         let swap = matrix_2q("swap", &[]).expect("a standard gate");
-        direct.min(cx_count(&(swap * *m)))
+        direct.min(count(&(swap * *m)))
     } else {
         direct
     }
@@ -779,6 +897,45 @@ mod tests {
                     &circuit_unitary(&out, n),
                     1e-9
                 ));
+            }
+        }
+        assert!(gathered > 20, "only {gathered} circuits changed");
+    }
+
+    #[test]
+    fn remembering_counts_and_crossings_changes_nothing() {
+        // The remembered path (shared counts, remembered crossings, joined
+        // blocks multiplied out in one pass) against the plain one, on
+        // circuits where gathering often happens, with one set of counts
+        // for all of them as a compilation shares it, so that most counts
+        // are found rather than worked out.
+        let mut rng = Rng::new(29);
+        let names = ["h", "s", "t", "sx", "x", "rz"];
+        let counts = CxCounts::default();
+        let mut gathered = 0;
+        for trial in 0..300 {
+            let n = 3 + trial % 3;
+            let mut circuit = Vec::new();
+            for _ in 0..40 {
+                if rng.uniform() < 0.5 {
+                    let a = rng.below(n);
+                    let b = (a + 1 + rng.below(n - 1)) % n;
+                    circuit.push(gate(["cx", "cz"][rng.below(2)], &[a, b], &[]));
+                } else {
+                    let name = names[rng.below(names.len())];
+                    let params = if name == "rz" {
+                        vec![rng.uniform()]
+                    } else {
+                        vec![]
+                    };
+                    circuit.push(gate(name, &[rng.below(n)], &params));
+                }
+            }
+            for permute in [false, true] {
+                let plain = gather_blocks(circuit.clone(), permute);
+                let remembered = gather_blocks_counting(circuit.clone(), permute, &counts);
+                assert!(crate::ir::identical(&plain, &remembered));
+                gathered += usize::from(plain != circuit);
             }
         }
         assert!(gathered > 20, "only {gathered} circuits changed");

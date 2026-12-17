@@ -34,7 +34,12 @@ them; the held-out totals of the chip network changes below come from it
 it compiles 12 held-out random Clifford+T circuits (6–16 qubits) instead
 (0.4.19: 4645 CNOTs, 4378 CZs; 0.4.20: 4631, 4372; 0.4.22: 4356, 4167; 0.4.24: 4356 CNOTs and 8859 gates in all, from 8873). `small.py` compiles 30
 held-out circuits of 3 to 6 qubits, all-to-all or on the chip, with QCC and
-Qiskit (see Small circuits, below).
+Qiskit (see Small circuits, below). `paired.py OLD_PYTHON NEW_PYTHON`
+compiles every job of these scripts (300: the benchmark all-to-all and on
+the chip, the plugin's inputs, the held-out and small circuits, CX and CZ)
+with two builds of QCC installed in two environments, side by side:
+it reports the jobs whose outputs differ and, per group, the new build's
+time over the old one's (interleaved, one warm-up, medians of `--reps`).
 
 The suite follows the kinds of circuits of
 [ucc-bench](https://github.com/unitaryfoundation/ucc-bench), but its code and
@@ -476,6 +481,34 @@ order found 5 gates on one row, the 8-qubit QAOA). Time, paired with
 chip rows with CZ in geometric mean (11.00 → 11.58 s summed), 1.17×
 inside Qiskit with CZ (5.06 → 5.99 s); CX outputs byte-identical (0.96×
 and 0.97×, noise).
+
+0.4.27 is faster with the same outputs: every one of the 300 compilations
+of `paired.py` (the benchmark all-to-all and on the chip, the plugin's
+inputs, `heldout.py` and `small.py`, with CX and CZ) is byte-identical to
+0.4.26's. Gathering blocks through commuting gates prices every cut it
+could make by the CX counts of the blocks it would leave, a KAK
+decomposition each, on every candidate, in both pipelines, round after
+round: on the 8-qubit Hamiltonian on the chip with CZ, 195 000 counts, a
+fifth of the compilation's instructions, of which all but 18 000 had been
+made before in the same compilation. A compilation now keeps them
+(`CxCounts` in `core/src/lower.rs`, shared by its threads and by its
+aligned second compilation and late reading), and within one gathering
+remembers its commutation checks and multiplies out the joined blocks
+from one cut to the others in one pass, in the same order, so the same
+bits (`core/src/commuting_blocks.rs`). That row went from 24.5 to 16.9
+billion instructions (callgrind, one core). Paired with 0.4.26's wheel
+from PyPI (`paired.py`, interleaved, one warm-up, medians of 5), new time
+over old in geometric mean: chip 0.993× with CX and 0.961× with CZ (11.54
+→ 11.05 s summed), inside Qiskit 0.933× and 0.966×, all to all 0.981× and
+0.925×; held-out Hamiltonians 0.968× with CX and 0.920× with CZ (45.2 →
+40.9 s), held-out Clifford+T 0.994× and 0.933×; `small.py` 0.86–0.97×;
+over all 300, 0.942× (108.0 → 100.7 s summed). The largest gains are on
+the CZ rounds: a held-out 13-qubit Hamiltonian 3.27 → 2.32 s, the chip's
+8-qubit Hamiltonian with CZ 0.81 → 0.65 s. Single rows read up to 1.18×
+slower (the chip's 16-qubit Clifford+T with CX, 0.81 → 0.96 s), but
+rerun with 11 repetitions it read 0.967× (0.80 → 0.77 s): noise of
+4-thread wall times on this VM. The 16-qubit Hamiltonian with CZ, the
+slowest row, still takes 4.4 s on the chip.
 
 Two-qubit gates / all gates with CX:
 

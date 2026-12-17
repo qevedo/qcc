@@ -43,7 +43,12 @@ syntheses (`SynthesisCache` in `core/src/lower.rs`): the rounds below see
 mostly the same blocks again, and on the 16-qubit Hamiltonian on the
 heavy-hex chip with CZ two thirds of the syntheses had been done before.
 A synthesis depends only on the unitary, its objective and the native
-gates, so sharing them changes no output. For a device whose
+gates, so sharing them changes no output. The same cache keeps the CX
+counts that gathering (step 6 below) prices its cuts with (`CxCounts`):
+on the 8-qubit Hamiltonian on the chip with CZ, 195 000 counts, a KAK
+decomposition each, of which all but 18 000 had been made before in the
+same compilation; the aligned second compilation and the late reading
+below share them too (`SynthesisCache::aligned_beside`). For a device whose
 two-qubit gate is CX-like but not CX (CZ, ECR, …), the Rust core also
 compiles for CX first and then for the device, and keeps the cheaper result:
 phase folding sees parities through CNOTs but not through the single-qubit
@@ -142,7 +147,11 @@ the 16-qubit QFT with CZ went 1421 → 1340 gates.
    exact check: a gate moves only if it commutes with the product of the
    pair's gates it crosses (an 8×8 check, so single-qubit gates count
    together), taking along the gates on its third qubit that depend on it,
-   and only where the gathered block needs fewer CX-like gates. A gathered
+   and only where the gathered block needs fewer CX-like gates. Within one
+   gathering, each commutation check (by the blocker and the gates it
+   crosses) and each gate's unitary are worked out once, and the joined
+   blocks from one cut to each of the others are multiplied out in one
+   pass, in the same order as one by one, so the same bits. A gathered
    block can trade single-qubit gates for CXs (the SWAP elided from it
    leaves generic single-qubit gates behind), so the pipeline finishes the
    circuit with and without gathering whenever gathering moved a gate, and
