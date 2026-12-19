@@ -1,0 +1,309 @@
+"""QCC for Qiskit circuits and backends: compile for a real machine.
+
+With ``qevedo-compiler[qiskit]`` installed::
+
+    from qevedo.compiler.qiskit import compile
+
+    isa = compile(circuit, backend)           # a backend of any provider
+    job = SamplerV2(mode=backend).run([isa])  # for example, on IBM Quantum
+
+``compile`` does the whole job with QCC: it lowers the circuit to the
+machine's gates, places it on the machine's qubits, routes it along the
+machine's couplings and optimizes it. The result is a Qiskit circuit on the
+machine's physical qubits, with the same classical bits and registers as the
+input, so counts read as they would for the input circuit. Its ``layout``
+says where each qubit starts and ends, as Qiskit's own ``transpile`` reports
+it: ``observable.apply_layout(isa.layout)`` moves an observable onto the
+machine's qubits for an Estimator.
+
+The target may also be a Qiskit ``Target``, a :class:`DeviceSpec`, or the name
+of a device QCC ships (``compile(circuit, "ibm_fez")``; see
+:func:`qevedo.compiler.devices.list_devices`), which needs no account.
+
+:func:`device_from_backend` reads a backend's couplings and gates into a
+:class:`DeviceSpec`; :func:`from_qiskit` and :func:`to_qiskit` convert
+circuits. To keep Qiskit's own layout and routing and add QCC's optimization
+only, use the transpiler plugin instead (:mod:`qevedo.compiler.qiskit_plugin`).
+"""
+
+from __future__ import annotations
+
+from qiskit.circuit import (
+    Barrier,
+    ControlFlowOp,
+    Measure,
+    QuantumCircuit,
+    QuantumRegister,
+    Reset,
+)
+from qiskit.circuit.library import get_standard_gate_name_mapping
+from qiskit.transpiler import Layout, Target, TranspileLayout
+
+from qevedo.compiler.compiler import CompileOptions, compile_circuit
+from qevedo.compiler.device import DeviceSpec
+from qevedo.compiler.devices import get_device
+from qevedo.compiler.ir import Circuit, Clbit, Instruction, Qubit
+
+__all__ = ["compile", "device_from_backend", "from_qiskit", "to_qiskit"]
+
+# Gates the QCC core reads, by Qiskit's names. Anything else is expanded
+# through its Qiskit definition.
+_KNOWN = {
+    "id", "x", "y", "z", "h", "s", "sdg", "t", "tdg", "sx", "sxdg",
+    "rx", "ry", "rz", "p", "u1", "u2", "u3", "u",
+    "cx", "cy", "cz", "ch", "csx", "swap", "iswap", "dcx", "ecr",
+    "cp", "cu1", "crx", "cry", "crz", "rxx", "ryy", "rzz", "rzx", "cu3", "cu",
+    "ccx", "cswap",
+}  # fmt: skip
+# Gates QCC can compile to, among those a backend may offer.
+_NATIVE_1Q = {"rz", "p", "u1", "sx", "x", "rx", "ry", "u3", "u"}
+_NATIVE_2Q = {"cx", "cz", "cy", "ch", "ecr", "rxx", "ryy", "rzz", "rzx", "iswap"}
+# The registers of a circuit read from Qiskit: all its bits, in its order.
+_QREG, _CREG = "q", "c"
+# How deep a gate's definition may nest before we call it a cycle.
+_MAX_DEPTH = 64
+
+
+def from_qiskit(circuit: QuantumCircuit) -> Circuit:
+    """A Qiskit circuit as a QCC circuit, on one register ``q`` of all its
+    qubits and one register ``c`` of all its classical bits, in the circuit's
+    order. Gates QCC does not know are expanded through their definitions.
+
+    Raises ``ValueError`` for what QCC cannot compile yet: control flow,
+    unbound parameters, delays and gates without a definition.
+    """
+    out = Circuit(
+        num_qubits=circuit.num_qubits,
+        num_clbits=circuit.num_clbits,
+        qreg_sizes={_QREG: circuit.num_qubits} if circuit.num_qubits else {},
+        creg_sizes={_CREG: circuit.num_clbits} if circuit.num_clbits else {},
+    )
+    qubits = [Qubit(_QREG, i) for i in range(circuit.num_qubits)]
+    clbits = [Clbit(_CREG, i) for i in range(circuit.num_clbits)]
+    qubit = {bit: qubits[i] for i, bit in enumerate(circuit.qubits)}
+    clbit = {bit: clbits[i] for i, bit in enumerate(circuit.clbits)}
+    _read(circuit, [qubit[q] for q in circuit.qubits], [clbit[c] for c in circuit.clbits], out, 0)
+    return out
+
+
+def _read(circuit, qubits, clbits, out: Circuit, depth: int) -> None:
+    """Append ``circuit``'s instructions to ``out``, its bits being ``qubits``
+    and ``clbits``."""
+    if depth > _MAX_DEPTH:
+        raise ValueError("a gate's definition nests too deeply to expand")
+    qubit = {bit: qubits[i] for i, bit in enumerate(circuit.qubits)}
+    clbit = {bit: clbits[i] for i, bit in enumerate(circuit.clbits)}
+    for item in circuit.data:
+        op = item.operation
+        name = op.name
+        qs = tuple(qubit[q] for q in item.qubits)
+        cs = tuple(clbit[c] for c in item.clbits)
+        if isinstance(op, ControlFlowOp):
+            raise ValueError(f"QCC does not compile control flow yet ('{name}')")
+        if name == "delay":
+            raise ValueError("QCC does not compile delays yet")
+        if name in {"measure", "reset", "barrier"}:
+            out.append(Instruction(name, qs, (), cs))
+            continue
+        if name in _KNOWN:
+            try:
+                params = tuple(float(p) for p in op.params)
+            except TypeError:
+                raise ValueError(
+                    f"gate '{name}' has an unbound parameter: bind the circuit's "
+                    "parameters before compiling"
+                ) from None
+            out.append(Instruction(name, qs, params))
+            continue
+        definition = getattr(op, "definition", None)
+        if definition is None:
+            raise ValueError(f"QCC does not know gate '{name}', and it has no definition")
+        _read(definition, list(qs), list(cs), out, depth + 1)
+
+
+def _operation(name: str, params, num_qubits: int, gates):
+    if name == "measure":
+        return Measure()
+    if name == "reset":
+        return Reset()
+    if name == "barrier":
+        return Barrier(num_qubits)
+    if name not in gates:
+        raise ValueError(f"Qiskit has no standard gate named '{name}'")
+    return type(gates[name])(*params)
+
+
+def to_qiskit(circuit: Circuit) -> QuantumCircuit:
+    """A QCC circuit as a Qiskit circuit, with the same registers."""
+    from qiskit.circuit import ClassicalRegister
+
+    qregs = {name: QuantumRegister(size, name) for name, size in circuit.qreg_sizes.items()}
+    cregs = {name: ClassicalRegister(size, name) for name, size in circuit.creg_sizes.items()}
+    out = QuantumCircuit(*qregs.values(), *cregs.values())
+    gates = get_standard_gate_name_mapping()
+    for inst in circuit.instructions:
+        out.append(
+            _operation(inst.name, inst.params, len(inst.qubits), gates),
+            [qregs[q.register][q.index] for q in inst.qubits],
+            [cregs[c.register][c.index] for c in inst.clbits],
+        )
+    return out
+
+
+def device_from_backend(backend, name: str | None = None) -> DeviceSpec:
+    """The couplings and gates of a Qiskit backend (or ``Target``), as a
+    :class:`DeviceSpec` QCC can compile for.
+
+    Works with any provider's ``BackendV2``: IBM Quantum, IQM, IonQ, Amazon
+    Braket, Quantinuum and others, and Qiskit's fake backends. The device
+    keeps the gates QCC can compile to; a pair of qubits is coupled when
+    the backend has a two-qubit gate on it, and the couplings are directed
+    when some pair is coupled one way only. A target without a coupling map
+    is all-to-all.
+
+    Raises ``ValueError`` when the backend's gates include none of the
+    single-qubit sets or none of the two-qubit gates QCC compiles to.
+    """
+    target = backend if isinstance(backend, Target) else backend.target
+    if name is None:
+        name = getattr(backend, "name", None) or "qiskit_target"
+    offered = set(target.operation_names)
+    native = offered & (_NATIVE_1Q | _NATIVE_2Q)
+    qubits = target.num_qubits
+    if not native & _NATIVE_2Q and qubits > 1:
+        raise ValueError(
+            f"{name} offers none of the two-qubit gates QCC compiles to "
+            f"({', '.join(sorted(_NATIVE_2Q))}); it has: {', '.join(sorted(offered))}"
+        )
+    if not _universal_1q(native):
+        raise ValueError(
+            f"{name} offers no single-qubit gate set QCC compiles to yet (u, or a Z "
+            f"rotation with sx, rx or ry); it has: {', '.join(sorted(offered))}"
+        )
+    coupling = target.build_coupling_map()
+    if coupling is None:
+        edges = [(a, b) for a in range(qubits) for b in range(a + 1, qubits)]
+        return DeviceSpec(name, "all_to_all", qubits, edges, native)
+    pairs = {(a, b) for a, b in coupling.get_edges() if a != b}
+    directed = any((b, a) not in pairs for a, b in pairs)
+    if not directed:
+        pairs = {(min(a, b), max(a, b)) for a, b in pairs}
+    return DeviceSpec(
+        name=name,
+        topology="coupling_graph",
+        qubits=qubits,
+        edges=sorted(pairs),
+        native_gates=native,
+        directed_edges=directed,
+    )
+
+
+def _universal_1q(native: set[str]) -> bool:
+    z = native & {"rz", "p", "u1"}
+    return bool(
+        native & {"u", "u3"}
+        or (z and native & {"sx", "rx", "ry"})
+        or {"rx", "ry"} <= native
+    )
+
+
+def _resolve(target) -> DeviceSpec:
+    if isinstance(target, DeviceSpec):
+        return target
+    if isinstance(target, str):
+        return get_device(target)
+    return device_from_backend(target)
+
+
+def compile(
+    circuit: QuantumCircuit,
+    target,
+    *,
+    relabel_outputs: bool = False,
+) -> QuantumCircuit:
+    """Compile a Qiskit circuit for a machine with QCC: lowering to its
+    gates, layout, routing and optimization.
+
+    ``target`` is a Qiskit backend or ``Target``, a :class:`DeviceSpec`, or
+    the name of a device QCC ships. See the module's documentation for what
+    comes back.
+
+    With ``relabel_outputs``, a circuit for an all-to-all machine may leave
+    qubits' states on other wires where that saves SWAP gates, even when
+    they are not measured; the result's ``layout`` records where.
+    """
+    device = _resolve(target)
+    if circuit.num_qubits > device.qubits:
+        raise ValueError(
+            f"the circuit has {circuit.num_qubits} qubits and {device.name} has {device.qubits}"
+        )
+    compiled = compile_circuit(
+        from_qiskit(circuit), CompileOptions(device=device, relabel_outputs=relabel_outputs)
+    )
+    gates = get_standard_gate_name_mapping()
+    routed = bool(compiled.initial_layout)
+    if routed:
+        # On the machine's qubits, with the input's classical bits.
+        register = QuantumRegister(device.qubits, "q")
+        out = QuantumCircuit(register, name=circuit.name, metadata=circuit.metadata)
+        out.add_bits(circuit.clbits)
+        for creg in circuit.cregs:
+            out.add_register(creg)
+    else:
+        out = circuit.copy_empty_like()
+    out.global_phase = 0
+    for inst in compiled.instructions:
+        out.append(
+            _operation(inst.name, inst.params, len(inst.qubits), gates),
+            [out.qubits[q.index] for q in inst.qubits],
+            [out.clbits[c.index] for c in inst.clbits],
+        )
+    layout = _layout(circuit, out, compiled, routed)
+    if layout is not None:
+        out._layout = layout
+    return out
+
+
+def _layout(circuit, out, compiled: Circuit, routed: bool) -> TranspileLayout | None:
+    """Where the input's qubits start and end in ``out``, as Qiskit's
+    transpiler reports it. None when nothing moved."""
+    n = circuit.num_qubits
+    size = out.num_qubits
+    if routed:
+        start = {q.index: p.index for q, p in compiled.initial_layout.items()}
+    else:
+        start = {v: v for v in range(n)}
+    end = dict(start)
+    end.update({q.index: p.index for q, p in compiled.output_permutation.items()})
+    if not routed and end == start:
+        return None
+    # Virtual qubits: the input's, then ancillas for the machine's other
+    # qubits, which stay where they are.
+    virtual = list(circuit.qubits)
+    for v in range(n):
+        start.setdefault(v, v)
+        end.setdefault(v, start[v])
+    if size > n:
+        ancillas = QuantumRegister(size - n, "ancilla")
+        free_start = sorted(set(range(size)) - set(start.values()))
+        free_end = sorted(set(range(size)) - set(end.values()))
+        # An ancilla that is not displaced stays; the displaced ones take
+        # the places left, in order.
+        stay = [p for p in free_start if p in free_end]
+        moved_from = [p for p in free_start if p not in free_end]
+        moved_to = [p for p in free_end if p not in free_start]
+        places = [(p, p) for p in stay] + list(zip(moved_from, moved_to))
+        for i, (first, last) in enumerate(sorted(places)):
+            virtual.append(ancillas[i])
+            start[n + i] = first
+            end[n + i] = last
+    initial = Layout({virtual[v]: start[v] for v in range(size)})
+    final = Layout({out.qubits[start[v]]: end[v] for v in range(size)})
+    return TranspileLayout(
+        initial_layout=initial,
+        input_qubit_mapping={bit: i for i, bit in enumerate(virtual)},
+        final_layout=final,
+        _input_qubit_count=n,
+        _output_qubit_list=list(out.qubits),
+    )
+

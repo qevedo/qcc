@@ -8,13 +8,10 @@ from pathlib import Path
 
 from qevedo.compiler.compiler import CompileOptions, compile_file
 from qevedo.compiler.device import DeviceSpec, default_device
+from qevedo.compiler.devices import get_device, list_devices
 from qevedo.compiler.emit.qasm import emit_qasm
 from qevedo.compiler.frontend.qasm import QasmFrontendError
 from qevedo.compiler.passes.decompose import LoweringError
-
-
-def _profiles_dir() -> Path:
-    return Path(__file__).resolve().parent / "profiles"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -26,9 +23,9 @@ def main(argv: list[str] | None = None) -> int:
     compile_cmd.add_argument("-o", "--output", type=Path, required=True, help="Output .qasm file")
     compile_cmd.add_argument(
         "--device",
-        type=Path,
         default=None,
-        help="Device profile YAML (default: built-in all-to-all)",
+        help="A device's name (see `qcc devices`) or a device profile YAML "
+        "(default: built-in all-to-all)",
     )
     compile_cmd.add_argument(
         "--qasm-version",
@@ -57,14 +54,36 @@ def main(argv: list[str] | None = None) -> int:
         help="Print gate counts and depth to stderr",
     )
 
+    sub.add_parser("devices", help="List the devices QCC ships profiles for")
+
     args = parser.parse_args(argv)
     if args.command == "compile":
         return _run_compile(args)
+    if args.command == "devices":
+        for name in list_devices():
+            device = get_device(name)
+            gates = ", ".join(sorted(device.native_gates))
+            about = device.description or device.topology
+            print(f"{name:20} {device.qubits:4} qubits  {gates:18} {about}")
+        return 0
     return 1
 
 
+def _device(spec: str | None) -> DeviceSpec:
+    """The device a ``--device`` value names: a profile file, or a shipped device."""
+    if spec is None:
+        return default_device()
+    if Path(spec).is_file():
+        return DeviceSpec.from_yaml(spec)
+    return get_device(spec)
+
+
 def _run_compile(args: argparse.Namespace) -> int:
-    device = DeviceSpec.from_yaml(args.device) if args.device else default_device()
+    try:
+        device = _device(args.device)
+    except KeyError as error:
+        print(f"qcc: {error.args[0]}", file=sys.stderr)
+        return 1
     try:
         options = CompileOptions(
             device=device, include_paths=args.include, relabel_outputs=args.relabel_outputs

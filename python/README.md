@@ -127,6 +127,58 @@ heavy-hex chip, QCC alone uses 13–15% fewer two-qubit gates than Qiskit's
 `optimization_level=3` and 20–21% fewer gates in all
 ([benchmarks/compilation](https://github.com/qevedo/qcc/tree/master/benchmarks/compilation)).
 
+## Compiling for a real machine
+
+QCC ships the couplings and gates of real machines. `qcc devices` lists
+them, and so does `list_devices()`:
+
+```python
+from qevedo.compiler import CompileOptions, compile_source, get_device, list_devices
+
+print(list_devices())  # ibm_fez, ibm_torino, ionq_forte, quantinuum_helios, ...
+circuit = compile_source(open("program.qasm").read(), CompileOptions(device=get_device("ibm_fez")))
+```
+
+```bash
+qcc compile program.qasm -o out.qasm --device ibm_fez --stats
+```
+
+The IBM profiles (Heron r1, r2 and r3, Nighthawk, Eagle) are snapshots of each
+machine's couplings, taken from the fake backends of `qiskit-ibm-runtime` by
+`tools/make_ibm_profiles.py`. IonQ Forte and Quantinuum H2 and Helios couple
+every pair of qubits; their profiles use the names QCC has for their gates
+(each profile says which gate is which). `qevedo.compiler.devices` also builds
+layouts of any size: `line`, `ring`, `grid`, `heavy_hex` and `all_to_all`.
+`heavy_hex(8, 16)` is the layout of IBM's 156-qubit Heron processors, qubit
+for qubit, and `grid(12, 10)` that of Nighthawk.
+
+With Qiskit installed (`pip install qevedo-compiler[qiskit]`), QCC compiles a
+Qiskit circuit for a backend of any provider, reading the machine's couplings
+and gates as they are now:
+
+```python
+from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2
+from qevedo.compiler.qiskit import compile
+
+backend = QiskitRuntimeService().backend("ibm_fez")
+isa = compile(circuit, backend)                  # or compile(circuit, "ibm_fez"), with no account
+counts = SamplerV2(mode=backend).run([isa]).result()[0].data.c.get_counts()
+```
+
+Here QCC does everything: lowering to the machine's gates, layout, routing
+and optimization. The result is on the machine's physical qubits and keeps
+the circuit's classical bits and registers, so counts read as they would for
+the circuit you wrote. `isa.layout` says where each qubit starts and ends, as
+Qiskit's own `transpile` reports it, so
+`observable.apply_layout(isa.layout)` prepares an observable for an
+Estimator. `device_from_backend` gives the backend as a `DeviceSpec`, and
+`from_qiskit` and `to_qiskit` convert circuits.
+
+Not yet: control flow, unbound parameters and delays (bind parameters first),
+and machines whose only single-qubit gate is a phased X rotation (IQM,
+Google), which need a gate set QCC does not synthesize to yet. For those,
+use the plugin below: Qiskit translates and QCC optimizes.
+
 ## Inside Qiskit
 
 From version 0.2.1, with Qiskit installed (`pip install qevedo-compiler[qiskit]`), QCC is also

@@ -1,0 +1,6 @@
+name: quantinuum_h2
+description: Quantinuum H2, 56 trapped-ion qubits, any pair coupled
+# rx(a) is the machine's U1q(a, 0) and rzz(a) its ZZPhase(a); it has Rz too.
+topology: all_to_all
+qubits: 56
+native_gates: [rz, rx, rzz]

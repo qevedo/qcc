@@ -21,6 +21,8 @@ class DeviceSpec:
     directed_edges: bool = False
     max_parallel_2q: int = 1
     gate_rules: Dict[str, dict] = field(default_factory=dict)
+    #: A line about the machine, for people: maker, technology, size.
+    description: str = ""
 
     @classmethod
     def from_dict(cls, data: dict) -> DeviceSpec:
@@ -39,6 +41,7 @@ class DeviceSpec:
             directed_edges=bool(data.get("directed_edges", False)),
             max_parallel_2q=int(data.get("max_parallel_2q", 1)),
             gate_rules=data.get("gate_rules", {}),
+            description=str(data.get("description", "")),
         )
 
     @classmethod

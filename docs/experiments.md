@@ -86,6 +86,19 @@ In priority order. Replace this list at the end of each run.
     the control-side boundaries would let them merge (not measured).
 16. **Rotation gains inside the keep rules** (2026-11-21).
 17. **Quantum Volume and all-to-all Hamiltonian speed.**
+18. **A phased-X single-qubit basis** (2026-12-19). `Basis1q` has no
+    `r(θ, φ)` basis, so QCC cannot compile for IQM or Google machines
+    (`{r, cz}`), and Quantinuum circuits use rz + rx where one U1q(θ, φ)
+    and a virtual rz would do. Untried: `Rz·R` (one `r`, one `rz`) and an
+    `r`-only form for machines without rz.
+19. **Machines' own formats and control flow** (2026-12-19). IonQ's native
+    JSON (GPi, GPi2, ZZ) and Quantinuum's (U1q, ZZPhase) from a compiled
+    circuit; `if_test` and delays through `qevedo.compiler.qiskit`;
+    parametric circuits compiled once and bound later.
+20. **Noise-aware layout from a backend's calibration** (2026-12-19).
+    `device_from_backend` drops the target's error rates; layout and
+    routing could weigh them. Also qubits or pairs out of service that
+    leave the coupling graph disconnected (not tested).
 
 ## Worked
 
@@ -93,6 +106,7 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 | Date | Version | Change | Effect |
 |---|---|---|---|
+| 2026-12-19 | not released | Real machines: `devices.py` (catalogue of IBM, IonQ and Quantinuum machines by name, layouts of any size) and `qiskit.py` (`compile(circuit, backend)` with QCC's own layout and routing, a Qiskit circuit back with its `TranspileLayout`). Python only | No compilation changes. 51 new tests: unitaries through the reported layout, observables, exact classical distributions, targets' own gate checks; `heavy_hex(8, 16)` equals IBM's 156-qubit Heron couplings |
 | 2026-12-19 | 0.4.28 | Windows only where they won: on a chip, the aligned second compilation (`compile_for_device`, `device.rs`) cuts the circuit into windows (`windowed_on_chip`) only if a windowed candidate won the usual one (`Compiled::windows_won`; `Chip::NO_WINDOWS` otherwise). Not exact in general, exact on every benchmark | All 300 `paired.py` compilations byte-identical to 0.4.27. Time (paired with 0.4.27's PyPI wheel, medians of 5, geo): chip CX 0.924× (3.78 → 3.45 s), CZ 0.924× (8.29 → 7.47 s); small chip 0.968× / 0.986×; chip QV-16 CX 837 → 555 ms, CZ 1693 → 1199 ms, QFT-16 CX 226 → 158 ms, CZ 578 → 385 ms, QV-8 0.67× / 0.69×; untouched paths 0.99–1.02× (3 reps, noise) |
 | 2026-12-17 | 0.4.27 | Gathering's CX counts remembered (`CxCounts` in `lower.rs`, in each compilation's `SynthesisCache`, shared with the aligned second compilation and the late reading through `aligned_beside`; `gather_blocks_counting`), and within one gathering its commutation checks (`Crossings`) and the joined blocks' products, multiplied out in one pass in the same order (`joined`, `pair_gate`, `commuting_blocks.rs`). New `benchmarks/compilation/paired.py` | All 300 `paired.py` compilations byte-identical to 0.4.26. Time (paired with 0.4.26's PyPI wheel, medians of 5, geo): chip 0.993× CX, 0.961× CZ; plugin 0.933× / 0.966×; all to all 0.981× / 0.925×; held-out Hamiltonians 0.968× / 0.920× (CZ 45.2 → 40.9 s); held-out Clifford+T 0.994× / 0.933×; `small.py` 0.86–0.97×; all 300 0.942× (108.0 → 100.7 s). Chip Hamiltonian-8 CZ 24.47 → 16.93 G instructions (callgrind) |
 | 2026-12-15 | 0.4.26 | CZ-like results read again late (`read_again_late`, `as_late_as_possible` in `passes.rs`; `compile_for_device` in `device.rs`): the final result of `compile` (plugin) and of the chip, for CZ-like devices other than CX, optimized once more (`on_the_same_pairs` / `on_physical_qubits`, rounds included) from its gates placed as late as possible, with an aligned `SynthesisCache`; kept only if cheaper in one count and no costlier in the other | Chip CZ: QFT-16 353 / 1421 → 353 / 1340 (Qiskit 380 / 2022), Clifford+T-16 2699 → 2685, Hamiltonian-16 3833 → 3830, -8 730 → 726, Heisenberg-8 398 → 397; chip CZ total 17697 → 17594 gates, geo all gates vs Qiskit 0.789× → 0.786×. Plugin CZ: Hamiltonian-8 354 / 1283 → 351 / 1261, Heisenberg-16 844 → 838, Clifford+T-16 2437 → 2434, QFT-8 346 → 345, QV-16 4198 → 4197 (geo 0.826× → 0.825×). Held-out CZ Hamiltonians 9937 / 38481 → 9935 / 38399, Clifford+T 4167 / 16972 → 4162 / 16907. None costlier; CX outputs byte-identical; `small.py` chip and all-to-all CZ unchanged. Time (paired with 0.4.25's wheel, medians of 5): chip CZ 1.10× geo (11.00 → 11.58 s summed), plugin CZ 1.17× (5.06 → 5.99 s); CX 0.96× / 0.97× (noise) |

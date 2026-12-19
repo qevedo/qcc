@@ -1,0 +1,6 @@
+name: quantinuum_helios
+description: Quantinuum Helios, 98 trapped-ion qubits, any pair coupled
+# rx(a) is the machine's U1q(a, 0) and rzz(a) its ZZPhase(a); it has Rz too.
+topology: all_to_all
+qubits: 98
+native_gates: [rz, rx, rzz]

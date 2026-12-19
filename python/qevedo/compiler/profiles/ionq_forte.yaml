@@ -1,0 +1,7 @@
+name: ionq_forte
+description: IonQ Forte, 36 trapped-ion qubits, any pair coupled
+# sx is the machine's GPi2(0) and x its GPi(0), up to a phase; rz is its
+# virtual Z rotation and rzz(a) its ZZ gate.
+topology: all_to_all
+qubits: 36
+native_gates: [rz, sx, x, rzz]

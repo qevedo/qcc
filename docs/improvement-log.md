@@ -8,6 +8,57 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-19 — Real machines: a device catalogue and a Qiskit bridge (not released)
+
+An interactive session of the owner's, not a routine run. Python only; the
+Rust core is unchanged, so no compilation's output or time changes.
+
+**What.** `python/qevedo/compiler/devices.py`: `list_devices`, `get_device`
+(the profiles in `profiles/`, by name) and the layouts `line`, `ring`,
+`grid`, `heavy_hex`, `all_to_all`. New profiles: `ibm_aachen`, `ibm_boston`,
+`ibm_fez`, `ibm_kingston`, `ibm_marrakesh`, `ibm_miami`, `ibm_pittsburgh`,
+`ibm_sherbrooke`, `ibm_torino` (written by `python/tools/make_ibm_profiles.py`
+from the fake backends of qiskit-ibm-runtime 0.53.0), `ionq_forte`,
+`quantinuum_h2`, `quantinuum_helios`. `python/qevedo/compiler/qiskit.py`:
+`compile(circuit, target)` (a backend, a `Target`, a `DeviceSpec` or a
+device's name) compiles a Qiskit circuit with QCC's own layout and routing
+and returns a Qiskit circuit on the machine's qubits, with the input's
+classical bits and registers and a `TranspileLayout`;
+`device_from_backend`, `from_qiskit`, `to_qiskit`. `DeviceSpec` has a
+`description`. CLI: `--device` takes a device's name or a YAML path, and
+`qcc devices` lists the catalogue. `__version__` is read from the
+installed package (it said 0.1.1).
+
+**Why.** The compiler shipped three toy profiles and no way to reach a real
+machine except through the optimization plugin, which leaves layout and
+routing to Qiskit. The plan's north star is compiling for every technology
+from the device's description.
+
+**Checked.** `python/tests/test_hardware.py` (51 tests; 270 in all, 219
+before). `heavy_hex(8, 16)` equals the couplings of the six 156-qubit Heron
+snapshots, and `grid(12, 10)` Nighthawk's. `compile` keeps the unitary
+(through `Operator.from_circuit`, which undoes the reported layout) on 36
+random circuits over a line, a ring, a grid, a directed line, an all-to-all
+ion set and a heavy-hex cell, with and without `relabel_outputs`; moved
+observables keep their expectation values; measured circuits keep the exact
+distribution of their classical bits, mid-circuit measurements included;
+every gate of a result is one the backend's target supports, on FakeFez
+and FakeSherbrooke too. Four mutations of `qiskit.py` (final layout equal to
+the initial one, initial equal to final, classical bits reversed, couplings
+never directed) each fail 2 to 28 tests.
+
+**Learned.** The core has no single-qubit basis for a phased X rotation
+(`r`), the only single-qubit gate of IQM's and Google's machines:
+`{r, cz}` fails with "no universal single-qubit basis". Quantinuum is
+covered because rx(a) is U1q(a, 0), and IonQ Forte through sx, x and a
+virtual rz. `ccz` and `rccx` are known names without a definition in the
+core; the bridge expands them through Qiskit's definitions. A routed
+circuit may measure two classical bits on the same wire at different times
+(a qubit moves onto a wire already measured), so tests must follow
+measurements, not assume they come last.
+
+**Next.** See Next items 18 to 20 in `experiments.md`.
+
 ## 2026-12-19 — Windows in the aligned compilation only where they won (0.4.28)
 
 **What.** `core/src/device.rs`: `compile_with` returns a `Compiled`
