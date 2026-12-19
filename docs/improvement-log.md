@@ -45,6 +45,12 @@ at 3 repetitions (noise). Core 146 tests, Python 219, clippy (Rust
 from the first compilation was output-neutral on every benchmark. The
 part that is exact (within one compilation) got its own test.
 
+**Release.** 0.4.28 (0d89233): CI and the Release workflow passed, and
+0.4.28 is on PyPI. qevedo.com commit 2027e01 adds the methods entry and a
+sentence on the benchmarks page; 25 minutes after the push the live pages
+still showed 2026-12-17's build (no Pages run for the commit was listed
+yet), as after 0.4.25 and 0.4.26, which deployed later.
+
 **Next.** The windows of the usual compilation (still the largest stage
 of Quantum Volume on the chip); the orientation chosen per block inside
 one compilation (Next 2), which would remove the second compilation
