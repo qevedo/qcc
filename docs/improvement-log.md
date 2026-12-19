@@ -8,6 +8,48 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-19 — Windows in the aligned compilation only where they won (0.4.28)
+
+**What.** `core/src/device.rs`: `compile_with` returns a `Compiled`
+(the circuit, whether the logical pipelines made a three-gate synthesis,
+and `windows_won`: whether the cheapest candidate, before settling, was
+one of `windowed_on_chip`'s). `compile_for_device` runs the aligned
+second compilation with `Chip::NO_WINDOWS` unless the usual one's winner
+was windowed. Test:
+`compilations_without_a_windowed_winner_are_the_same_without_windows`
+(12 Clifford+T circuits on the 8-qubit cell, CX and CZ: with no windowed
+winner the compilation equals the one without windows; with one it is
+cheaper; both cases occur; fails when `windows_won` is never set or set
+one candidate late).
+
+**Why.** Next 1 (windowed candidates' time). The 2026-12-17 stage
+profile put the windows at the top of the chip rows that compile twice
+(Quantum Volume, the QFT), where they never win, and listed this as not
+exact. The first compilation is a cheap, direct predictor of the second:
+the same circuit, the same layouts, only the three-CX templates differ.
+It was chosen over the other Next 1 items because it can be checked end
+to end on all 300 `paired.py` jobs in one run and reaches the slowest
+rows.
+
+**Measured** (4-vCPU VM; `paired.py` against 0.4.27's PyPI wheel). All
+300 outputs byte-identical (3 repetitions over all 300, then 5 over the
+92 chip jobs). Chip, medians of 5, geo: CX 0.924× (3.78 → 3.45 s summed),
+CZ 0.924× (8.29 → 7.47 s); small chip 0.968× / 0.986×. Rows: QV-16 CX
+837 → 555 ms, CZ 1693 → 1199 ms; QFT-16 CX 226 → 158 ms, CZ 578 → 385
+ms; QV-8 99 → 67 / 195 → 134 ms; QFT-8 CX 94 → 76 ms. Paths that do not
+compile twice on a chip (all to all, plugin, held-out) 0.988–1.018× geo
+at 3 repetitions (noise). Core 146 tests, Python 219, clippy (Rust
+1.100.1), the WebAssembly build, `check.py`.
+
+**Learned.** Not every useful speed-up has to be exact: a gate predicted
+from the first compilation was output-neutral on every benchmark. The
+part that is exact (within one compilation) got its own test.
+
+**Next.** The windows of the usual compilation (still the largest stage
+of Quantum Volume on the chip); the orientation chosen per block inside
+one compilation (Next 2), which would remove the second compilation
+altogether.
+
 ## 2026-12-17 — Gathering's CX counts remembered, the same outputs (0.4.27)
 
 **What.** `core/src/lower.rs`: `CxCounts`, the CX counts of two-qubit

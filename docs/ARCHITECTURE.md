@@ -80,7 +80,11 @@ second compilation runs only where the first synthesized a three-gate
 block: in `compile` (the Qiskit plugin), all-to-all for devices other
 than CX, and on a chip when the circuit on logical qubits needed one.
 Inside Qiskit with CX, 16-qubit Quantum Volume went 3164 → 3002 gates;
-on the chip with QCC alone 783 → 735 CXs.
+on the chip with QCC alone 783 → 735 CXs. On a chip the second
+compilation cuts the circuit into windows (`windowed_on_chip`) only if a
+windowed candidate won the first (`Compiled::windows_won` in
+`core/src/device.rs`), which saves about a third of the chip time of
+Quantum Volume and the QFT and changed none of the benchmarks' outputs.
 
 For CZ-like devices, whose rounds stop at a fixed point that depends on
 the order the gates are read in, the final result (the chip's, and

@@ -17,20 +17,19 @@ stated) and only comparable within that run.
 
 In priority order. Replace this list at the end of each run.
 
-1. **Windowed candidates' time** (2026-12-07, 2026-12-09, 2026-12-17).
-   After 0.4.27 the stage profile (throwaway timers in `compile_with`)
-   puts windows at the top of most chip rows: Quantum Volume 16 with CZ
-   829 + 846 ms of 3.0 s (both compilations), with CX 507 + 318 of 1.27 s,
-   QFT-16 115 + 107 of 0.38 s, Clifford+T-16 CX 839 of 1.07 s; windows
-   never win on Quantum Volume. Untried: windows only in the usual
-   compilation, not the aligned second one (not exact; check that no row
-   of `paired.py` changes); a gate that skips circuits whose windows never
-   win (needs a predictor; the 2026-12-11 heuristics were not exact); a
-   memo of a row's tail pricing while its images and the qubits its trees
-   read stay unchanged; `cleaned_and_routed` skipping SABRE for the
-   chip-tail ending (only the winner needs SABRE's gate order); per-qubit
-   lists of the scored Paulis in `changes_on` (same summation order).
-   97% of the windows' time is `synthesize_on` (2026-12-09 profile).
+1. **Windowed candidates' time** (2026-12-07, 2026-12-09, 2026-12-17,
+   2026-12-19). 0.4.28 left the windows out of the aligned second
+   compilation unless they won the first (Quantum Volume and QFT chip rows
+   0.66–0.71×). Left: the windows of the usual compilation, still the
+   largest stage of Quantum Volume and Clifford+T-16 on the chip, where
+   they never win on Quantum Volume. Untried: a gate that skips circuits
+   whose windows never win (needs a predictor; the 2026-12-11 heuristics
+   were not exact); a memo of a row's tail pricing while its images and
+   the qubits its trees read stay unchanged; `cleaned_and_routed` skipping
+   SABRE for the chip-tail ending (only the winner needs SABRE's gate
+   order); per-qubit lists of the scored Paulis in `changes_on` (same
+   summation order). 97% of the windows' time is `synthesize_on`
+   (2026-12-09 profile).
 2. **Aligned syntheses' time** (2026-12-13). 0.4.25 compiles twice where
    a three-CX synthesis appears; untried: choose the CX orientation per
    block inside one compilation (both templates priced in context), which
@@ -94,6 +93,7 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 | Date | Version | Change | Effect |
 |---|---|---|---|
+| 2026-12-19 | 0.4.28 | Windows only where they won: on a chip, the aligned second compilation (`compile_for_device`, `device.rs`) cuts the circuit into windows (`windowed_on_chip`) only if a windowed candidate won the usual one (`Compiled::windows_won`; `Chip::NO_WINDOWS` otherwise). Not exact in general, exact on every benchmark | All 300 `paired.py` compilations byte-identical to 0.4.27. Time (paired with 0.4.27's PyPI wheel, medians of 5, geo): chip CX 0.924× (3.78 → 3.45 s), CZ 0.924× (8.29 → 7.47 s); small chip 0.968× / 0.986×; chip QV-16 CX 837 → 555 ms, CZ 1693 → 1199 ms, QFT-16 CX 226 → 158 ms, CZ 578 → 385 ms, QV-8 0.67× / 0.69×; untouched paths 0.99–1.02× (3 reps, noise) |
 | 2026-12-17 | 0.4.27 | Gathering's CX counts remembered (`CxCounts` in `lower.rs`, in each compilation's `SynthesisCache`, shared with the aligned second compilation and the late reading through `aligned_beside`; `gather_blocks_counting`), and within one gathering its commutation checks (`Crossings`) and the joined blocks' products, multiplied out in one pass in the same order (`joined`, `pair_gate`, `commuting_blocks.rs`). New `benchmarks/compilation/paired.py` | All 300 `paired.py` compilations byte-identical to 0.4.26. Time (paired with 0.4.26's PyPI wheel, medians of 5, geo): chip 0.993× CX, 0.961× CZ; plugin 0.933× / 0.966×; all to all 0.981× / 0.925×; held-out Hamiltonians 0.968× / 0.920× (CZ 45.2 → 40.9 s); held-out Clifford+T 0.994× / 0.933×; `small.py` 0.86–0.97×; all 300 0.942× (108.0 → 100.7 s). Chip Hamiltonian-8 CZ 24.47 → 16.93 G instructions (callgrind) |
 | 2026-12-15 | 0.4.26 | CZ-like results read again late (`read_again_late`, `as_late_as_possible` in `passes.rs`; `compile_for_device` in `device.rs`): the final result of `compile` (plugin) and of the chip, for CZ-like devices other than CX, optimized once more (`on_the_same_pairs` / `on_physical_qubits`, rounds included) from its gates placed as late as possible, with an aligned `SynthesisCache`; kept only if cheaper in one count and no costlier in the other | Chip CZ: QFT-16 353 / 1421 → 353 / 1340 (Qiskit 380 / 2022), Clifford+T-16 2699 → 2685, Hamiltonian-16 3833 → 3830, -8 730 → 726, Heisenberg-8 398 → 397; chip CZ total 17697 → 17594 gates, geo all gates vs Qiskit 0.789× → 0.786×. Plugin CZ: Hamiltonian-8 354 / 1283 → 351 / 1261, Heisenberg-16 844 → 838, Clifford+T-16 2437 → 2434, QFT-8 346 → 345, QV-16 4198 → 4197 (geo 0.826× → 0.825×). Held-out CZ Hamiltonians 9937 / 38481 → 9935 / 38399, Clifford+T 4167 / 16972 → 4162 / 16907. None costlier; CX outputs byte-identical; `small.py` chip and all-to-all CZ unchanged. Time (paired with 0.4.25's wheel, medians of 5): chip CZ 1.10× geo (11.00 → 11.58 s summed), plugin CZ 1.17× (5.06 → 5.99 s); CX 0.96× / 0.97× (noise) |
 | 2026-12-13 | 0.4.25 | Aligned three-CX syntheses as a second compilation (`TwoQubitSynth::aligned`, `cx_templates(.., aligned)` in `two_qubit.rs`: CX; Rz_t(2b), SX_c; CX; SX_c·Rz_c(π/2 − 2a), Rz_t(−2c); CX, every CX on the same control, first among equal-cost templates; `SynthesisCache::aligned`, `made_three_gate_syntheses` in `lower.rs`; `beside_aligned`, `cheaper` in `passes.rs`): `compile` (plugin) and all-to-all CZ-like compile twice when the first synthesized a three-gate block; a chip compiles twice when its logical pipelines did; the aligned result kept only if cheaper in one count and no costlier in the other | Plugin CX QV-16 3164 → 3002 gates (Qiskit 3182), QV-8 554 → 542, Heisenberg 613 → 537 and 293 → 261; plugin CZ QV 4259 → 4198 and 698 → 683, adder-8 56 / 231 → 54 / 224, QFT-16 1244 → 1242. Chip CX QV-16 783 / 2781 → 735 / 2666, QV-8 515 → 511; chip CZ QV-16 4044 → 4036, Heisenberg-16 877 → 868. All-to-all CZ Heisenberg 877 → 868, 1796 → 1738. `small.py` chip CX 3386 → 3382, all-to-all CZ 4121 → 4111, chip CZ 5396 → 5382. Held-out, all-to-all CX: unchanged. None costlier; Qiskit rows identical. Plugin geo all gates vs Qiskit 0.836× → 0.819× (CX), 0.830× → 0.826× (CZ); chip QCC 0.784× → 0.781× (CX). Time (paired with 0.4.24's wheel, medians of 5): chip 1.29× CX, 1.30× CZ; plugin 1.39× / 1.67×; all-to-all CX 1.02× (same outputs), CZ 1.16× |
@@ -354,7 +354,8 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 - **Random topological orders as several readings** (2026-12-15): each reading costs a chip candidate's rounds; ALAP alone, once (17594), beat every combination of readings tried (17614). Not tried beyond those four (Next 2).
 
 - **External research, 2026-12-17** (two searches). Qiskit 2.5's release notes: the default two-qubit resynthesis at levels 2–3 now runs through `TwoQubitPeepholeOptimization` (the same pass as in Python); not read further. HOPPS (arXiv:2511.18770, hardware-aware phase-polynomial synthesis of {CNOT, Rz} blocks, up to 44% fewer CNOTs after Qiskit mapping on large QAOA): close to the GraySynth regions that saved nothing on QCC's output (Didn't work, 2026-11-13), but blockwise and coupling-aware; a candidate for the chip's QAOA rows, not tried. Osymb (arXiv:2609.01762, synthesized rewrite rules): not read.
-- **Windows skipped in the aligned second compilation** (2026-12-17): would save about a quarter of Quantum Volume 16's chip time (CZ 846 of 3027 ms); not exact, so not done in an exact-speed-up run (Next 1).
+- **Windows skipped in the aligned second compilation** (2026-12-17): would save about a quarter of Quantum Volume 16's chip time (CZ 846 of 3027 ms); not exact, so not done in an exact-speed-up run (Next 1). Done on 2026-12-19 gated on the first compilation's winner (see Worked). Skipping them unconditionally was not built: the gate costs nothing, and where windows win the first compilation (Clifford+T, adders) the aligned one rarely runs anyway.
+- **External research, 2026-12-19** (one search): Canopus (arXiv:2511.04608), PHOENIX (arXiv:2504.03529), generic multi-Pauli compilation (arXiv:2412.06909) came up again; per-phase fidelity attribution (arXiv:2605.07876) analyses routing vs synthesis losses on heavy-hex, no technique to adopt. Not tried.
 
 ## Method lessons
 
@@ -423,3 +424,4 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 - **Stage timers first** (2026-12-17): `eprintln!` timers around `compile_with`'s stages (logical, routing, networks, windows, physical, settle; and the late reading) over every chip row, CX and CZ, in one Python loop (1 minute), showed where each row's time goes before any profile.
 - **Paired timing is a script now** (2026-12-17): `benchmarks/compilation/paired.py OLD_PYTHON NEW_PYTHON` (300 jobs, hashes, interleaved medians; about 30 minutes at 5 repetitions on this VM). The old build can be the PyPI wheel (`pip install qevedo-compiler==<version>` in its own venv), the new one a `maturin build` wheel in another. Single rows of 4-thread wall time still swing ±15% (chip Clifford+T-16 CX 1.18× in one run, 0.967× at 11 repetitions): rerun the outliers with `--only` before reporting them.
 - **qevedo.com live check** (2026-12-17): the live index and benchmarks pages matched master (9288019) at the start of this run, so the 0.4.26 site update did deploy eventually.
+- **A heuristic speed-up checked by `paired.py`** (2026-12-19): a gate that is not exact (here, the first compilation's winner predicting the second's) can still be shipped as output-neutral if all 300 jobs hash the same; state it as "exact on every benchmark", not "exact". Add a unit test for the part that is exact (within one compilation, no windowed winner ⇒ the same circuit without windows). `pip install -e ".[dev,qiskit]"` plus `qevedo-simulator` is needed for the full 219 Python tests (without them 86 pass and 2 skip).

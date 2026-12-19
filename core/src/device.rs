@@ -82,11 +82,14 @@ pub fn compile_for_device(
     options: &SabreOptions,
 ) -> Result<DeviceCircuit, String> {
     let native: Vec<String> = native.into_iter().collect();
-    let compile = |cache: &SynthesisCache| {
-        compile_with(&instructions, &native, device, options, &Chip::USUAL, cache)
+    let compile = |cache: &SynthesisCache, chip: &Chip| {
+        compile_with(&instructions, &native, device, options, chip, cache)
     };
     let cache = SynthesisCache::new();
-    let (usual, logical_three_gates) = compile(&cache)?;
+    let usual = compile(&cache, &Chip::USUAL)?;
+    let logical_three_gates = usual.logical_three_gates;
+    let windows_won = usual.windows_won;
+    let usual = usual.circuit;
     // Compiled again with aligned three-CX syntheses (see `beside_aligned`
     // in `passes.rs`), but only where the circuit on logical qubits needed
     // such syntheses: Quantum Volume, the Heisenberg chain and the QFT of
@@ -97,10 +100,24 @@ pub fn compile_for_device(
     // most before routing: on the 16-qubit Quantum Volume with CX, 783
     // CXs became 735 that way, and stayed 783 when only the chosen
     // routing was optimized again with them.
+    //
+    // The aligned compilation cuts the circuit into windows
+    // (`windowed_on_chip`) only if a windowed candidate won the usual one.
+    // The windows are the largest part of these circuits' time (Quantum
+    // Volume 16 with CZ: 846 of 3027 ms in the aligned compilation alone)
+    // and never won on them. Over the 300 compilations of `paired.py`, no
+    // output changed, and the 16-qubit Quantum Volume on the chip took
+    // 1693 → 1199 ms with CZ, 837 → 555 ms with CX (see
+    // `docs/improvement-log.md`, 2026-12-19).
     let mut best = if !aligns(&native) || !logical_three_gates {
         usual
     } else {
-        let (aligned, _) = compile(&cache.aligned_beside())?;
+        let chip = if windows_won {
+            Chip::USUAL
+        } else {
+            Chip::NO_WINDOWS
+        };
+        let aligned = compile(&cache.aligned_beside(), &chip)?.circuit;
         let cost_of = |c: &DeviceCircuit| cost(&c.instructions);
         if cheaper(cost_of(&aligned), cost_of(&usual)) {
             aligned
@@ -131,14 +148,31 @@ impl Chip<'static> {
         networks: true,
         windows: &WINDOW_WIDTHS,
     };
+    /// The usual, without windows.
+    const NO_WINDOWS: Chip<'static> = Chip {
+        networks: true,
+        windows: &[],
+    };
+}
+
+/// What [`compile_with`] returns.
+struct Compiled {
+    /// The cheapest candidate, settled.
+    circuit: DeviceCircuit,
+    /// Whether the pipelines on logical qubits (or, for a circuit routed
+    /// already, on its own) synthesized a unitary with three two-qubit
+    /// gates ([`SynthesisCache::made_three_gate_syntheses`]).
+    logical_three_gates: bool,
+    /// Whether the cheapest candidate was one of [`windowed_on_chip`]'s.
+    windows_won: bool,
 }
 
 /// [`compile_for_device`], with or without what is synthesized on the chip
 /// (`chip`), with `cache`'s syntheses: one cache for every pipeline below,
 /// on logical qubits, then on each candidate's physical qubits, round after
-/// round. Also says whether the pipelines on logical qubits (or, for a
-/// circuit routed already, on its own) synthesized a unitary with three
-/// two-qubit gates ([`SynthesisCache::made_three_gate_syntheses`]).
+/// round. Also says whether the pipelines on logical qubits synthesized a
+/// unitary with three two-qubit gates, and whether a windowed candidate won
+/// (see [`Compiled`]).
 fn compile_with(
     instructions: &[Instruction],
     native: &[String],
@@ -146,7 +180,7 @@ fn compile_with(
     options: &SabreOptions,
     chip: &Chip,
     cache: &SynthesisCache,
-) -> Result<(DeviceCircuit, bool), String> {
+) -> Result<Compiled, String> {
     let native = native.to_vec();
     let instructions = instructions.to_vec();
     let cache = cache.clone();
@@ -175,7 +209,11 @@ fn compile_with(
             initial_layout: identity.clone(),
             final_layout: identity,
         };
-        return Ok((circuit, cache.made_three_gate_syntheses()));
+        return Ok(Compiled {
+            circuit,
+            logical_three_gates: cache.made_three_gate_syntheses(),
+            windows_won: false,
+        });
     }
     // On logical qubits, where relabelling is free (the final layout reports
     // it). A Pauli network can need far more routing than it saves, so a
@@ -271,6 +309,7 @@ fn compile_with(
     // every routing of it needed SWAPs and it has a non-Clifford rotation.
     // The networks of the whole circuit above lose from about 12 qubits up;
     // a window's rotations stay short and its Clifford small.
+    let windowed_from = jobs.len() + on_chip.len();
     if !chip.windows.is_empty() && routings[..direct].iter().all(|(_, r)| r.swaps > 0) {
         let (circuit, moved) = &logical_candidates[0];
         let lowered = lowered_to_cx(circuit, &native).filter(|l| non_clifford_rotations(l) > 0);
@@ -313,13 +352,15 @@ fn compile_with(
         })
     });
     let mut best: Option<DeviceCircuit> = None;
-    for candidate in routed {
+    let mut windows_won = false;
+    for (j, candidate) in routed.into_iter().enumerate() {
         let candidate = candidate?;
         if best
             .as_ref()
             .is_none_or(|b| cost(&candidate.instructions) < cost(&b.instructions))
         {
             best = Some(candidate);
+            windows_won = j >= windowed_from;
         }
     }
     // The cheapest optimized again while that makes it cheaper (`settled`):
@@ -332,7 +373,11 @@ fn compile_with(
             on_physical_qubits(out, &native, device, &cache)
         })?;
     }
-    Ok((best, logical_three_gates))
+    Ok(Compiled {
+        circuit: best,
+        logical_three_gates,
+        windows_won,
+    })
 }
 
 /// A Pauli network synthesized on the chip's pairs, as a routed candidate:
@@ -943,6 +988,69 @@ mod tests {
         assert!(cheaper >= 4, "{cheaper}");
     }
 
+    #[test]
+    fn compilations_without_a_windowed_winner_are_the_same_without_windows() {
+        // `compile_for_device` leaves the windows out of the aligned
+        // compilation when no windowed candidate won the usual one. That is
+        // a guess about the aligned compilation, but within one compilation
+        // it is exact: the windowed candidates come last, ties keep the
+        // first, so if none won, the same circuit wins without them. Both
+        // outcomes must occur, or the test says nothing.
+        let edges = [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 4),
+            (4, 5),
+            (5, 0),
+            (1, 6),
+            (4, 7),
+        ];
+        let device = Device {
+            qubits: 8,
+            edges: &edges,
+            directed: false,
+        };
+        let options = SabreOptions {
+            trials: 4,
+            ..routing_options()
+        };
+        let windowed = Chip {
+            networks: false,
+            windows: &[6, 10],
+        };
+        let mut rng = Rng::new(53);
+        let (mut won, mut lost) = (0, 0);
+        for native in [["rz", "sx", "x", "cx"], ["rz", "sx", "x", "cz"]] {
+            let native: Vec<String> = native.iter().map(|g| g.to_string()).collect();
+            for k in 0..6 {
+                let circuit = clifford_t_layers(&mut rng, 6 + k % 3, 24);
+                let compile = |chip: &Chip| {
+                    compile_with(
+                        &circuit,
+                        &native,
+                        &device,
+                        &options,
+                        chip,
+                        &SynthesisCache::new(),
+                    )
+                    .unwrap()
+                };
+                let with = compile(&windowed);
+                let without = compile(&ROUTED);
+                assert!(!without.windows_won);
+                if with.windows_won {
+                    won += 1;
+                    assert!(cost(&with.circuit.instructions) < cost(&without.circuit.instructions));
+                } else {
+                    lost += 1;
+                    assert_eq!(with.circuit, without.circuit);
+                }
+            }
+        }
+        assert!(won > 0 && lost > 0, "{won} won, {lost} lost");
+    }
+
     /// Only the networks of whole circuits on the chip.
     const WHOLE: Chip = Chip {
         networks: true,
@@ -1069,7 +1177,7 @@ mod tests {
                         &SynthesisCache::new(),
                     )
                     .unwrap()
-                    .0
+                    .circuit
                 };
                 let (with, without) = (compile(with), compile(without));
                 let (w, wo) = (cost(&with.instructions), cost(&without.instructions));
