@@ -61,6 +61,19 @@ pub fn euler_zyz(u: &M2) -> (f64, f64, f64) {
 
 /// A family of native single-qubit gates. `z` names the gate used as Rz (it may
 /// be `p` or `u1`, which differ from `rz` only by a global phase).
+///
+/// `Zr` and `Rr` use the phased X rotation `r(θ, ψ) = Rz(ψ) Rx(θ) Rz(-ψ)`
+/// ([`crate::gates::r`]), the one single-qubit gate of IQM's and Google's
+/// machines. A rotation about an axis in the XY plane is one `r`, and
+/// conjugating `Ry(θ) = r(θ, π/2)` by the first Z rotation of the ZYZ angles
+/// moves its axis: `Rz(φ) Ry(θ) Rz(λ) = Rz(φ + λ) r(θ, π/2 − λ)`. So with a
+/// Z gate (`Zr`) a unitary is one `r` and at most one Z rotation, one fewer
+/// than `Zxz`'s `Rz Rx Rz` whenever both outer angles are non-zero. A π
+/// rotation needs no Z at all: `Rz(φ) Ry(π) Rz(λ) = r(π, (φ − λ + π)/2)`.
+/// Without one (`Rr`) the Z rotation is two π rotations,
+/// `Rz(2(ψ₂ − ψ₁)) ≅ r(π, ψ₂) r(π, ψ₁)`, one of which merges with the first:
+/// `Rz(φ) Ry(θ) Rz(λ) ≅ r(π, (φ − λ + π)/2) r(θ − π, π/2 − λ)`, at most two
+/// gates (Qiskit's `RR` Euler basis is the same form).
 #[derive(Clone, Debug)]
 pub enum Basis1q {
     U3(String),
@@ -68,6 +81,13 @@ pub enum Basis1q {
     Zxz { z: String },
     Zyz { z: String },
     Xyx,
+    Zr { z: String },
+    Rr,
+}
+
+/// `r(θ, ψ)`, both angles in (-π, π].
+fn phased_x(theta: f64, psi: f64, out: &mut Vec<Op>) {
+    out.push(Op::new("r", [wrap(theta), wrap(psi)]));
 }
 
 fn rot(name: &str, angle: f64, out: &mut Vec<Op>) {
@@ -134,6 +154,30 @@ impl Basis1q {
                     rot(z, phi, &mut out);
                 }
             }
+            Basis1q::Zr { z } => {
+                let (theta, phi, lam) = euler_zyz(u);
+                if is_zero(theta) {
+                    rot(z, phi + lam, &mut out);
+                } else if (theta - PI).abs() < TOL {
+                    phased_x(PI, (phi - lam + PI) / 2.0, &mut out);
+                } else {
+                    phased_x(theta, FRAC_PI_2 - lam, &mut out);
+                    rot(z, phi + lam, &mut out);
+                }
+            }
+            Basis1q::Rr => {
+                let (theta, phi, lam) = euler_zyz(u);
+                let plus_zero = is_zero(phi + lam);
+                if (theta - PI).abs() < TOL {
+                    phased_x(PI, (phi - lam + PI) / 2.0, &mut out);
+                } else if plus_zero && !is_zero(theta) {
+                    phased_x(theta, FRAC_PI_2 - lam, &mut out);
+                } else if !plus_zero {
+                    // θ = 0 included: then the first is r(-π, ·).
+                    phased_x(theta - PI, FRAC_PI_2 - lam, &mut out);
+                    phased_x(PI, (phi - lam + PI) / 2.0, &mut out);
+                }
+            }
             Basis1q::Xyx => {
                 // H Rz(a) H = Rx(a) and H Ry(b) H = Ry(-b): the ZYZ angles of H U H.
                 let (theta, phi, lam) = euler_zyz(&(h() * *u * h()));
@@ -191,6 +235,20 @@ impl Basis1q {
                     _ => 1 + nonzero_turns(&[l, p]),
                 }
             }
+            Basis1q::Zr { .. } => {
+                if shape.theta_zero {
+                    nonzero_turns(&[shape.plus])
+                } else if shape.theta_pi {
+                    1
+                } else {
+                    1 + nonzero_turns(&[shape.plus])
+                }
+            }
+            Basis1q::Rr => match (shape.theta_pi, is_one(shape.plus)) {
+                (true, _) => 1,
+                (false, true) => usize::from(!shape.theta_zero),
+                (false, false) => 2,
+            },
             Basis1q::Xyx => self.emit(u).len(),
         }
     }
@@ -222,7 +280,9 @@ impl Basis1q {
             }
             Basis1q::Zxz { .. } => Some((1, -FRAC_PI_2, FRAC_PI_2)),
             Basis1q::Zyz { .. } => Some((1, 0.0, 0.0)),
-            Basis1q::U3(_) | Basis1q::Xyx => None,
+            // One `r` and a Z rotation by φ + λ: a count of the sum, not
+            // of each side.
+            Basis1q::U3(_) | Basis1q::Xyx | Basis1q::Zr { .. } | Basis1q::Rr => None,
         }
     }
 
@@ -254,6 +314,24 @@ impl Basis1q {
                     nonzero(&[phi + lam])
                 } else {
                     1 + nonzero(&[lam, phi])
+                }
+            }
+            Basis1q::Zr { .. } => {
+                if is_zero(theta) {
+                    nonzero(&[phi + lam])
+                } else if (theta - PI).abs() < TOL {
+                    1
+                } else {
+                    1 + nonzero(&[phi + lam])
+                }
+            }
+            Basis1q::Rr => {
+                if (theta - PI).abs() < TOL {
+                    1
+                } else if is_zero(phi + lam) {
+                    usize::from(!is_zero(theta))
+                } else {
+                    2
                 }
             }
             Basis1q::Xyx => self.emit(u).len(),
@@ -290,6 +368,14 @@ pub fn bases_for(native: &HashSet<String>) -> Vec<Basis1q> {
     }
     if native.contains("rx") && native.contains("ry") {
         out.push(Basis1q::Xyx);
+    }
+    if native.contains("r") {
+        // With a Z gate, `Rr` is never shorter than `Zr`: a Z rotation is
+        // one gate instead of two, and the rest are the same.
+        out.push(match &z {
+            Some(z) => Basis1q::Zr { z: z.clone() },
+            None => Basis1q::Rr,
+        });
     }
     out
 }
@@ -422,7 +508,7 @@ mod tests {
 
     #[test]
     fn every_basis_is_exact_and_counts_match() {
-        let sets: [&[&str]; 7] = [
+        let sets: [&[&str]; 10] = [
             &["rz", "sx", "x"],
             &["rz", "sx"],
             &["rz", "rx"],
@@ -430,6 +516,9 @@ mod tests {
             &["rx", "ry"],
             &["u3"],
             &["p", "sx"],
+            &["rz", "r"],
+            &["p", "r"],
+            &["r"],
         ];
         let mut rng = Rng::new(3);
         for set in sets {
@@ -519,13 +608,15 @@ mod tests {
                 }
             }
         }
-        let sets: [&[&str]; 6] = [
+        let sets: [&[&str]; 8] = [
             &["rz", "sx", "x"],
             &["rz", "sx"],
             &["rz", "rx"],
             &["rz", "ry"],
             &["rx", "ry"],
             &["u3"],
+            &["rz", "r"],
+            &["r"],
         ];
         for set in sets {
             for basis in bases_for(&native(set)) {
@@ -555,5 +646,44 @@ mod tests {
         assert_eq!(names(crate::gates::x()), ["x"]);
         assert_eq!(names(crate::gates::y()), ["x", "rz"]);
         assert_eq!(names(crate::gates::sx()), ["sx"]);
+    }
+
+    #[test]
+    fn phased_x_bases_are_as_short_as_they_can_be() {
+        // With a Z gate: one `r` and at most one Z rotation, so never longer
+        // than `Rz Rx Rz` and one shorter whenever both outer angles are
+        // non-zero; a π rotation about any axis in the XY plane is one `r`.
+        // Without: at most two `r`, a Z rotation exactly two, and a
+        // rotation about an axis in the XY plane one.
+        let (zr, rr) = (bases_for(&native(&["rz", "r"])), bases_for(&native(&["r"])));
+        let zxz = bases_for(&native(&["rz", "rx"]));
+        assert!(matches!(zr.as_slice(), [Basis1q::Zr { .. }]));
+        assert!(matches!(rr.as_slice(), [Basis1q::Rr]));
+        let mut rng = Rng::new(17);
+        let mut shorter = 0;
+        for _ in 0..300 {
+            let u = rng.unitary2();
+            let (a, b, c) = (count_1q(&u, &zr), count_1q(&u, &rr), count_1q(&u, &zxz));
+            assert!(a <= c && a <= 2 && b <= 2, "{a} {b} {c}");
+            shorter += usize::from(a < c);
+        }
+        assert!(shorter > 250, "{shorter}");
+        for name in ["x", "y", "sx", "sxdg"] {
+            let u = matrix_1q(name, &[]).unwrap();
+            assert_eq!(count_1q(&u, &zr), 1, "{name}");
+            assert_eq!(count_1q(&u, &rr), 1, "{name}");
+        }
+        for (theta, psi) in [(0.3, 1.1), (PI, -2.0), (-1.7, 0.4)] {
+            let u = matrix_1q("r", &[theta, psi]).unwrap();
+            assert_eq!(synthesize_1q(&u, &zr).len(), 1);
+            assert_eq!(synthesize_1q(&u, &rr).len(), 1);
+        }
+        for name in ["z", "s", "t"] {
+            let u = matrix_1q(name, &[]).unwrap();
+            assert_eq!(count_1q(&u, &zr), 1, "{name}");
+            assert_eq!(count_1q(&u, &rr), 2, "{name}");
+        }
+        assert!(synthesize_1q(&M2::IDENTITY, &rr).is_empty());
+        assert_eq!(count_1q(&h(), &zr), 2);
     }
 }

@@ -138,7 +138,9 @@ def _distribution(circuit):
 
 
 @pytest.mark.parametrize("seed", range(6))
-@pytest.mark.parametrize("shape", ["line", "ring", "grid", "directed", "ions", "full"])
+@pytest.mark.parametrize(
+    "shape", ["line", "ring", "grid", "directed", "ions", "full", "iqm", "phased"]
+)
 def test_compile_keeps_the_unitary(shape, seed):
     qiskit = pytest.importorskip("qiskit")
     from qiskit.quantum_info import Operator
@@ -152,6 +154,9 @@ def test_compile_keeps_the_unitary(shape, seed):
         "directed": devices.line(5, ["rz", "sx", "x", "ecr"]),
         "ions": devices.all_to_all(4, ["rz", "sx", "x", "rzz"]),
         "full": devices.heavy_hex(2, 4),
+        # IQM's gates (phased X rotations and CZ), and the same with rz.
+        "iqm": devices.grid(2, 3, ["r", "cz"]),
+        "phased": devices.ring(5, ["rz", "r", "cz"]),
     }[shape]
     if shape == "directed":
         device.directed_edges = True
@@ -234,8 +239,10 @@ def test_device_from_backend():
     device = device_from_backend(ions)
     assert device.topology == "all_to_all" and len(device.edges) == 6
 
+    # IQM's gate set: phased X rotations and CZ.
+    assert device_from_backend(GenericBackendV2(3, ["cz", "r"])).native_gates == {"cz", "r"}
     with pytest.raises(ValueError, match="single-qubit"):
-        device_from_backend(GenericBackendV2(3, ["cz", "r"]))
+        device_from_backend(GenericBackendV2(3, ["cz", "rz", "x"]))
     with pytest.raises(ValueError, match="two-qubit"):
         device_from_backend(GenericBackendV2(3, ["rz", "sx", "x", "cs"]))
     assert qiskit is not None
@@ -259,6 +266,27 @@ def test_compile_for_a_backend_gives_a_circuit_it_accepts():
     got, want = _distribution(out), _distribution(circuit)
     for key in set(got) | set(want):
         assert got.get(key, 0) == pytest.approx(want.get(key, 0), abs=1e-7)
+
+
+def test_compile_for_a_phased_x_backend():
+    # A machine whose only single-qubit gate is r(θ, φ), as IQM's are.
+    qiskit = pytest.importorskip("qiskit")
+    from qiskit.providers.fake_provider import GenericBackendV2
+    from qiskit.transpiler import CouplingMap
+
+    from qevedo.compiler.qiskit import compile
+
+    backend = GenericBackendV2(6, ["cz", "r"], coupling_map=CouplingMap.from_ring(6), seed=2)
+    for seed in range(4):
+        circuit = _random_circuit(qiskit, 5, 20 + seed, measure=True)
+        out = compile(circuit, backend)
+        assert set(out.count_ops()) <= {"r", "cz", "measure", "barrier"}
+        for item in out.data:
+            wires = tuple(out.find_bit(q).index for q in item.qubits)
+            assert backend.target.instruction_supported(item.operation.name, wires)
+        got, want = _distribution(out), _distribution(circuit)
+        for key in set(got) | set(want):
+            assert got.get(key, 0) == pytest.approx(want.get(key, 0), abs=1e-7)
 
 
 def test_snapshots_match_ibm_fake_backends():

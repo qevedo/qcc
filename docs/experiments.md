@@ -86,11 +86,16 @@ In priority order. Replace this list at the end of each run.
     the control-side boundaries would let them merge (not measured).
 16. **Rotation gains inside the keep rules** (2026-11-21).
 17. **Quantum Volume and all-to-all Hamiltonian speed.**
-18. **A phased-X single-qubit basis** (2026-12-19). `Basis1q` has no
-    `r(θ, φ)` basis, so QCC cannot compile for IQM or Google machines
-    (`{r, cz}`), and Quantinuum circuits use rz + rx where one U1q(θ, φ)
-    and a virtual rz would do. Untried: `Rz·R` (one `r`, one `rz`) and an
-    `r`-only form for machines without rz.
+18. **Phased X machines, what is left** (2026-12-21; the bases shipped in
+    0.4.29). Phase folding finds no Z rotations without a Z gate: the adder
+    on `{r, cz}` keeps 46 / 106 / 226 CZs against 37 / 85 / 181 with
+    `{rz, sx, x, cx}`; read it in IBM's gates as the network now is, or
+    fold before lowering. Device profiles for IQM (Garnet, Emerald, Sirius:
+    coupling maps from a source that can be cited), and `r` in the
+    Quantinuum profiles (U1q is `r`; would save the `rx`+`rz` pairs).
+    Comparison with IQM's own Qiskit provider passes. The extra dressing
+    (`with_flips`) for other bases only where it never loses (it changed 10
+    of 300 jobs, some worse).
 19. **Machines' own formats and control flow** (2026-12-19). IonQ's native
     JSON (GPi, GPi2, ZZ) and Quantinuum's (U1q, ZZPhase) from a compiled
     circuit; `if_test` and delays through `qevedo.compiler.qiskit`;
@@ -106,6 +111,7 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 | Date | Version | Change | Effect |
 |---|---|---|---|
+| 2026-12-21 | 0.4.29 | Phased X rotations: `Basis1q::Zr` (`rz` + `r(θ, φ)`: one `r`, at most one `rz`) and `Basis1q::Rr` (`r` alone: at most two), `gates::r`, `r` known to the frontend, emitter (defined in the output), Qiskit bridge and plugin; for these bases the two-qubit dressing moves again after a Pauli moves and moves π rotations about any axis (`move_flips`, `TwoQubitSynth::with_flips`), and the Pauli network reads the circuit in `{rz, sx, x, cx}` (`lowered_to_cx`) | IQM's `{r, cz}` compiles (before: "no universal single-qubit basis"). `run.py --gates r cz`: 0.946× Qiskit's two-qubit gates, 0.545× its gates in all (pytket 0.998× / 1.592×, UCC 1.015× / 1.347×); lone CX 3 gates (was 6). All 300 `paired.py` jobs of the usual gate sets byte-identical, time 1.00–1.04× (A/A 1.00–1.01×) |
 | 2026-12-19 | not released | Real machines: `devices.py` (catalogue of IBM, IonQ and Quantinuum machines by name, layouts of any size) and `qiskit.py` (`compile(circuit, backend)` with QCC's own layout and routing, a Qiskit circuit back with its `TranspileLayout`). Python only | No compilation changes. 51 new tests: unitaries through the reported layout, observables, exact classical distributions, targets' own gate checks; `heavy_hex(8, 16)` equals IBM's 156-qubit Heron couplings |
 | 2026-12-19 | 0.4.28 | Windows only where they won: on a chip, the aligned second compilation (`compile_for_device`, `device.rs`) cuts the circuit into windows (`windowed_on_chip`) only if a windowed candidate won the usual one (`Compiled::windows_won`; `Chip::NO_WINDOWS` otherwise). Not exact in general, exact on every benchmark | All 300 `paired.py` compilations byte-identical to 0.4.27. Time (paired with 0.4.27's PyPI wheel, medians of 5, geo): chip CX 0.924× (3.78 → 3.45 s), CZ 0.924× (8.29 → 7.47 s); small chip 0.968× / 0.986×; chip QV-16 CX 837 → 555 ms, CZ 1693 → 1199 ms, QFT-16 CX 226 → 158 ms, CZ 578 → 385 ms, QV-8 0.67× / 0.69×; untouched paths 0.99–1.02× (3 reps, noise) |
 | 2026-12-17 | 0.4.27 | Gathering's CX counts remembered (`CxCounts` in `lower.rs`, in each compilation's `SynthesisCache`, shared with the aligned second compilation and the late reading through `aligned_beside`; `gather_blocks_counting`), and within one gathering its commutation checks (`Crossings`) and the joined blocks' products, multiplied out in one pass in the same order (`joined`, `pair_gate`, `commuting_blocks.rs`). New `benchmarks/compilation/paired.py` | All 300 `paired.py` compilations byte-identical to 0.4.26. Time (paired with 0.4.26's PyPI wheel, medians of 5, geo): chip 0.993× CX, 0.961× CZ; plugin 0.933× / 0.966×; all to all 0.981× / 0.925×; held-out Hamiltonians 0.968× / 0.920× (CZ 45.2 → 40.9 s); held-out Clifford+T 0.994× / 0.933×; `small.py` 0.86–0.97×; all 300 0.942× (108.0 → 100.7 s). Chip Hamiltonian-8 CZ 24.47 → 16.93 G instructions (callgrind) |
@@ -142,6 +148,12 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 Don't retry these as they were tried. Each line says why. "Retry if" says
 what new fact would justify another attempt.
+
+**Phased X bases and dressing (`two_qubit.rs`, 2026-12-21)**
+- **The extra dressing for every basis** (repeat the per-gate moves after a Pauli move, up to 4 rounds, plus `move_flips`). `paired.py`: 10 of 300 jobs changed, some worse (held-out Clifford+T CX 12q 425 / 824 → 422 / 940, plugin CZ Hamiltonian-8 351 / 1261 → 353 / 1286; better: chip CX QAOA-6 154 → 152, held-out Hamiltonian CZ 7q 559 → 557), and 1.00–1.10× the time. Kept only for `Zr` / `Rr`. Retry if a variant never loses on the 300 jobs.
+- **Rounds without `move_flips`** for `{r, cz}`: a lone CX stays at 6 gates (π rotations `r(π, -π/4)` on the control on both sides of the CZ, not a Pauli, so `move_paulis` cannot move them). With `{rz, r, cz}` rounds alone already gave 3.
+- **Symmetric variants of the CX class** (`symmetric_variants`, an X rotation on either qubit alone when b = c = 0): did not fix the lone CX on `{r, cz}` and made the all-to-all Heisenberg chain worse on IBM's gates (267 → 270, 559 → 570, 1143 → 1170 gates; `check.py` failed). Dropped.
+- **Ruled out**: the lone-CX gap was not the Euler bases (their counts match emission on 300 random and all special unitaries, `counting_from_the_entries_agrees_with_the_angles`), nor the candidate angles (the cancelling Z angle is among them); it was the single pass of `dress` and Pauli-only moves.
 
 **Pauli networks (`pauli_network.rs`, `passes.rs`)**
 - **Weighted keep rule (a CX counts as 10 gates)** (2026-10-29). Failed Pareto selection at 16 qubits and regressed total gates at 32. Replaced by "no more two-qubit gates and no more gates in all".
@@ -369,9 +381,15 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 
 - **External research, 2026-12-17** (two searches). Qiskit 2.5's release notes: the default two-qubit resynthesis at levels 2–3 now runs through `TwoQubitPeepholeOptimization` (the same pass as in Python); not read further. HOPPS (arXiv:2511.18770, hardware-aware phase-polynomial synthesis of {CNOT, Rz} blocks, up to 44% fewer CNOTs after Qiskit mapping on large QAOA): close to the GraySynth regions that saved nothing on QCC's output (Didn't work, 2026-11-13), but blockwise and coupling-aware; a candidate for the chip's QAOA rows, not tried. Osymb (arXiv:2609.01762, synthesized rewrite rules): not read.
 - **Windows skipped in the aligned second compilation** (2026-12-17): would save about a quarter of Quantum Volume 16's chip time (CZ 846 of 3027 ms); not exact, so not done in an exact-speed-up run (Next 1). Done on 2026-12-19 gated on the first compilation's winner (see Worked). Skipping them unconditionally was not built: the gate costs nothing, and where windows win the first compilation (Clifford+T, adders) the aligned one rarely runs anyway.
+- **External research, 2026-12-21** (one search, after choosing Next 18): papers on IQM hardware (arXiv:2611.14114, GHZ benchmarking across clouds; arXiv:2604.01983) describe IQM's native set as PRX (Qiskit's `r`) and CZ, compiled through Qiskit; no compiler technique to adopt. Qiskit's `RR` Euler basis is the same two-gate form as `Basis1q::Rr`.
+- **An `r` + `rz` basis that prefers `rz` on one side** (2026-12-21): the Z rotation of `Zr` goes after the `r`; putting it before costs the same per unitary, and the passes price runs in context anyway. Not compared.
 - **External research, 2026-12-19** (one search): Canopus (arXiv:2511.04608), PHOENIX (arXiv:2504.03529), generic multi-Pauli compilation (arXiv:2412.06909) came up again; per-phase fidelity attribution (arXiv:2605.07876) analyses routing vs synthesis losses on heavy-hex, no technique to adopt. Not tried.
 
 ## Method lessons
+
+- **A new single-qubit basis needs the per-gate Rust/Python comparison** (2026-12-21): `test_native.py::test_each_gate_lowers_with_the_same_two_qubit_count` (Rust total within 1.05× of Python's) caught that the Rust dressing left a lone CX on `{r, cz}` at 6 gates where Python's 3; every other test passed. Add new gate sets to `DEVICES` in `test_synthesis.py` first.
+- **`paired.py` A/A on this VM** (2026-12-21): old against old read 1.000× (held-out Hamiltonian CZ) and 1.013× (plugin CZ) over 5 repetitions; a byte-identical new build read 1.014× / 1.039×, then 1.015× / 1.014× after `#[inline(always)]` on the refactored `move_commuting`. Differences under ~3% are noise here.
+- **qevedo.com still served 2026-12-17's pages on 2026-12-21** (Last-Modified Thu, 17 Dec 2026 09:50:33 GMT); the Actions list shows no Pages run after 2026-12-12. Reported to the owner again.
 
 - **Timing on the VM.**
   - Compare builds only side by side, interleaved, in the same run, with medians of 9–11.

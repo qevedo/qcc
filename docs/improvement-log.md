@@ -8,6 +8,53 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-21 — Phased X rotations: compiling for IQM's {r, cz} (0.4.29)
+
+**What.** `core/src/one_qubit.rs`: two single-qubit bases on Qiskit's
+`r(θ, φ) = Rz(φ) Rx(θ) Rz(-φ)` (IQM's `prx`): `Basis1q::Zr` with a Z gate,
+from `Rz(φ) Ry(θ) Rz(λ) = Rz(φ + λ) r(θ, π/2 − λ)` (one `r`, at most one
+`rz`; a π rotation is one `r`), and `Basis1q::Rr` without one, from
+`r(π, (φ − λ + π)/2) r(θ − π, π/2 − λ)` (at most two, as Qiskit's `RR`),
+with their counts from `Shape` and from the angles. `gates::r`, `r` in
+`signature` and `matrix_1q`, the Python reference (`synthesis/gates.py`,
+`synthesis/one_qubit.py`), the OpenQASM emitter (defines `gate r` when used,
+as Qiskit's exporter does), the Qiskit bridge (`device_from_backend` accepts
+`{r, cz}`) and the plugin. `two_qubit.rs`: for these bases only
+(`TwoQubitSynth::with_flips`, set by `Lowering::new`), the dressing moves the
+rotations next to a gate again after a Pauli moves (up to 4 rounds) and moves
+π rotations about any axis whose image is a product (`move_flips`).
+`passes.rs`: on these machines the Pauli network reads the circuit lowered to
+`{rz, sx, x, cx}` (`lowered_to_cx`). `run.py --gates r cz` writes
+`results/compilation_r_cz.csv`.
+
+**Why.** Next 18, written by the owner's 2026-12-19 session: `{r, cz}` failed
+with "no universal single-qubit basis", so QCC could not compile for IQM's
+machines. It is a published, standard decomposition (the ZYZ angles, as
+Qiskit's `RR` basis), verifiable end to end today, and it opens a vendor.
+
+**Measured.** All to all on the 24 benchmark circuits, `{r, cz}`: QCC 0.946×
+Qiskit 2.6.0's two-qubit gates and 0.545× its gates in all (pytket 2.18.6:
+0.998× / 1.592×, UCC 0.4.12: 1.015× / 1.347×), no more two-qubit gates than
+Qiskit on any circuit; all 32 outputs of up to 8 qubits match. Without the
+network's reading in IBM's gates the Hamiltonians kept 181 / 390 / 738 CZs;
+with it 101 / 307 / 657, as with `{rz, sx, x, cz}`. Lone CX: 6 gates → 3.
+Rust's per-gate lowerings of the standard gates: 230 gates (Python 238) on
+`{r, cz}`, 208 (216) on `{rz, r, cz}`. The usual gate sets are untouched: all
+300 `paired.py` jobs byte-identical, `check.py` passes, times 1.00–1.04× in
+geometric mean per group (an A/A reads 1.00–1.01×).
+
+**Tried and dropped.** The extra dressing for every basis (10 of 300 jobs
+changed, a held-out Clifford+T circuit from 824 to 940 gates, up to 1.10× the
+time); symmetric variants of the CX class (Heisenberg 1143 → 1170 gates);
+rounds without `move_flips` (lone CX on `{r, cz}` still 6).
+
+**Learned.** The single dressing pass and Pauli-only moves suit bases priced
+by angles; a basis priced by its rotation axis needs moves that are not
+Paulis. Phase folding finds nothing without a Z gate (adder 106 CZs on
+`{r, cz}` against 85).
+
+**Next.** Phase folding and device profiles for phased X machines (Next 18).
+
 ## 2026-12-19 — Real machines: a device catalogue and a Qiskit bridge (not released)
 
 An interactive session of the owner's, not a routine run. Python only; the

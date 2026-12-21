@@ -20,12 +20,15 @@ def emit_qasm(circuit: Circuit, version: str = "2.0", include_barriers: bool = T
     """Serialize ``circuit`` as an OpenQASM ``version`` ("2.0" or "3.0") program.
 
     Gates keep their IR names and come from ``qelib1.inc`` (OpenQASM 2) or
-    ``stdgates.inc`` (OpenQASM 3).
+    ``stdgates.inc`` (OpenQASM 3), except ``r``, which neither includes: a
+    program that uses it defines it first, as Qiskit's exporter does.
     """
     if version not in ("2.0", "3.0"):
         raise ValueError(f"unsupported OpenQASM version {version!r}")
     openqasm3 = version == "3.0"
     statements: list[ast.Statement] = [ast.Include("stdgates.inc" if openqasm3 else "qelib1.inc")]
+    if any(inst.name == "r" for inst in circuit.instructions):
+        statements.append(_r_definition())
     for name, size in circuit.qreg_sizes.items():
         statements.append(ast.QubitDeclaration(ast.Identifier(name), ast.IntegerLiteral(size)))
     for name, size in circuit.creg_sizes.items():
@@ -53,6 +56,29 @@ def _statement(inst: Instruction, openqasm3: bool, include_barriers: bool) -> as
     return ast.GateCall(
         [], ast.Identifier(name), [_angle(p) for p in inst.params], [_bit(q) for q in inst.qubits]
     )
+
+
+def _r_definition() -> ast.GateDefinition:
+    """``gate r(theta, phi) a { U(theta, phi - pi/2, pi/2 - phi) a; }``.
+
+    r(θ, φ) = Rz(φ) Rx(θ) Rz(-φ) = Rz(φ - π/2) Ry(θ) Rz(π/2 - φ), which is
+    U(θ, φ - π/2, π/2 - φ) up to a global phase.
+    """
+    theta, phi, a = ast.Identifier("theta"), ast.Identifier("phi"), ast.Identifier("a")
+    half_pi = ast.BinaryExpression(
+        ast.BinaryOperator.DIVIDE, ast.Identifier("pi"), ast.IntegerLiteral(2)
+    )
+    body = ast.GateCall(
+        [],
+        ast.Identifier("U"),
+        [
+            theta,
+            ast.BinaryExpression(ast.BinaryOperator.SUBTRACT, phi, half_pi),
+            ast.BinaryExpression(ast.BinaryOperator.SUBTRACT, half_pi, phi),
+        ],
+        [a],
+    )
+    return ast.GateDefinition(ast.Identifier("r"), [theta, phi], [a], [body])
 
 
 def _bit(bit: Qubit | Clbit) -> ast.IndexedIdentifier:

@@ -273,6 +273,67 @@ Geometric means over the 21 circuits, relative to Qiskit, and median time:
   costs less than 10⁻⁹ in average gate infidelity (the QFT's tiniest
   controlled phases); see `core/src/two_qubit.rs`.
 
+## Phased X rotations (IQM's gate set)
+
+`python benchmarks/compilation/run.py --gates r cz` compiles the same 24
+circuits for `{r, cz}`, all to all, where `r(θ, φ) = Rz(φ) Rx(θ) Rz(-φ)` is
+the only single-qubit gate (IQM's `prx`), and writes
+`results/compilation_r_cz.csv` (same VM, Qiskit 2.6.0 with
+`basis_gates=["r", "cz"]` at optimization level 3, pytket 2.18.6 with
+`FullPeepholeOptimise` and `AutoRebase({PhasedX, CZ})`, UCC 0.4.12 with
+`target_gateset={"r", "cz"}`). All 32 outputs of up to 8 qubits match their
+input's unitary. Two-qubit gates / all gates:
+
+| circuit | qubits | QCC | Qiskit | pytket | UCC |
+|---|---|---|---|---|---|
+| QFT | 8 | 56 / 107 | 56 / 247 | 56 / 394 | 68 / 426 |
+|  | 16 | 238 / 404 | 238 / 1015 | 240 / 1682 | 262 / 1678 |
+|  | 32 | 686 / 1124 | 686 / 2887 | 962 / 6746 | 734 / 4923 |
+| QAOA | 8 | 48 / 108 | 48 / 209 | 48 / 332 | 48 / 285 |
+|  | 16 | 96 / 206 | 96 / 426 | 96 / 652 | 96 / 563 |
+|  | 32 | 192 / 411 | 192 / 853 | 192 / 1308 | 192 / 1120 |
+| Quantum Volume | 8 | 72 / 280 | 72 / 352 | 72 / 657 | 72 / 418 |
+|  | 16 | 369 / 1385 | 369 / 1754 | 369 / 3348 | 369 / 2132 |
+|  | 32 | 1479 / 5487 | 1479 / 6966 | 1479 / 13358 | 1479 / 8490 |
+| GHZ | 8 | 7 / 23 | 7 / 37 | 7 / 37 | 7 / 50 |
+|  | 16 | 15 / 47 | 15 / 77 | 15 / 77 | 15 / 106 |
+|  | 32 | 31 / 95 | 31 / 157 | 31 / 157 | 31 / 218 |
+| Heisenberg | 8 | 84 / 249 | 84 / 381 | 84 / 748 | 84 / 477 |
+|  | 16 | 180 / 541 | 180 / 813 | 180 / 1616 | 180 / 1025 |
+|  | 32 | 372 / 1125 | 372 / 1677 | 372 / 3352 | 372 / 2121 |
+| Adder | 8 | 46 / 118 | 49 / 223 | 46 / 333 | 49 / 274 |
+|  | 16 | 106 / 270 | 113 / 507 | 106 / 773 | 113 / 630 |
+|  | 32 | 226 / 574 | 241 / 1075 | 226 / 1653 | 241 / 1342 |
+| Clifford+T | 8 | 73 / 199 | 77 / 352 | 73 / 562 | 77 / 443 |
+|  | 16 | 148 / 379 | 155 / 680 | 148 / 1096 | 155 / 838 |
+|  | 32 | 307 / 795 | 316 / 1380 | 310 / 2290 | 314 / 1667 |
+| Hamiltonian | 8 | 101 / 261 | 191 / 759 | 178 / 1142 | 191 / 1148 |
+|  | 16 | 307 / 660 | 393 / 1551 | 390 / 2494 | 393 / 2345 |
+|  | 32 | 657 / 1281 | 740 / 2935 | 737 / 4655 | 740 / 4367 |
+
+| compiler | two-qubit gates | all gates | median time |
+|---|---|---|---|
+| QCC | 0.946× | 0.545× | 16 ms |
+| Qiskit | 1.000× | 1.000× | 9 ms |
+| pytket | 0.998× | 1.592× | 1020 ms |
+| UCC | 1.015× | 1.347× | 12 ms |
+
+- QCC writes a unitary as one `r` and no Z rotation when it can, and at
+  most two `r` (`Basis1q::Rr` in `core/src/one_qubit.rs`; with `rz` too,
+  one `r` and at most one `rz`): 0.545× Qiskit's gates in all, with as
+  many or fewer two-qubit gates on every circuit. A lone CX is `r`, CZ,
+  `r` (`move_flips` in `core/src/two_qubit.rs`).
+- The Pauli network reads the circuit in `{rz, sx, x, cx}` for these
+  machines (`lowered_to_cx` in `core/src/passes.rs`), as phased X
+  rotations hide the Z rotations it looks for: the Hamiltonians keep the
+  CNOT counts they have with CZ (101, 307, 657).
+- Weakness: without a Z gate, phase folding finds no Z rotations, so the
+  adder keeps 46 / 106 / 226 CZs here against 37 / 85 / 181 with
+  `{rz, sx, x, cx}` (still no more than pytket, and fewer than Qiskit's
+  49 / 113 / 241).
+- This compares the compilers through Qiskit's documented `basis_gates`
+  path; IQM's own Qiskit provider and its passes were not measured.
+
 ## Small circuits
 
 `small.py` compiles 30 circuits of 3 to 6 qubits: QFT, QAOA, Quantum

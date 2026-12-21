@@ -36,6 +36,7 @@ gate rzx(t) a, b { h b; cx a, b; rz(t) b; cx a, b; h b; }
 gate ecr a, b { rzx(pi/4) a, b; x a; rzx(-pi/4) a, b; }
 gate iswap a, b { s a; s b; h a; cx a, b; cx b, a; h b; }
 gate dcx a, b { cx a, b; cx b, a; }
+gate r(t, p) a { u3(t, p - pi/2, pi/2 - p) a; }
 gate ryy(t) a, b { rx(pi/2) a; rx(pi/2) b; cx a, b; rz(t) b; cx a, b; rx(-pi/2) a; rx(-pi/2) b; }
 """
 
@@ -116,6 +117,8 @@ BASES_1Q = {
     "xyx": ["rx", "ry"],
     "u3": ["u3"],
     "p and sx": ["p", "sx"],
+    "zr": ["rz", "r"],
+    "rr": ["r"],
 }
 
 
@@ -143,7 +146,8 @@ def test_single_qubit_synthesis_is_exact_and_short(label):
         assert count_1q(u, bases) == len(ops)
         assert all(name in native for name, _ in ops)
         assert equal_up_to_phase(ops_matrix(ops), u)
-        assert len(ops) <= (1 if label == "u3" else 5 if "sx" in native else 3)
+        bound = 1 if label == "u3" else 2 if "r" in native else 5 if "sx" in native else 3
+        assert len(ops) <= bound
 
 
 def test_single_qubit_special_cases():
@@ -154,6 +158,23 @@ def test_single_qubit_special_cases():
     assert [name for name, _ in synthesize_1q(gate_matrix("x"), zsx)] == ["x"]
     assert [name for name, _ in synthesize_1q(gate_matrix("y"), zsx)] == ["x", "rz"]
     assert synthesize_1q(gate_matrix("sx"), zsx) == [("sx", ())]
+
+
+def test_phased_x_bases():
+    # One r and at most one Z rotation, or at most two r without a Z gate.
+    zr, rr, zxz = bases_for(["rz", "r"]), bases_for(["r"]), bases_for(["rz", "rx"])
+    rng = np.random.default_rng(4)
+    us = [haar(2, rng) for _ in range(200)]
+    assert all(count_1q(u, zr) <= min(2, count_1q(u, zxz)) for u in us)
+    assert sum(count_1q(u, zr) < count_1q(u, zxz) for u in us) > 150
+    for name in ("x", "y", "sx", "sxdg"):
+        assert len(synthesize_1q(gate_matrix(name), zr)) == 1
+        assert len(synthesize_1q(gate_matrix(name), rr)) == 1
+    for name in ("z", "s", "t"):
+        assert [g for g, _ in synthesize_1q(gate_matrix(name), zr)] == ["rz"]
+        assert [g for g, _ in synthesize_1q(gate_matrix(name), rr)] == ["r", "r"]
+    assert synthesize_1q(gate_matrix("r", (0.3, 1.1)), rr) == [("r", (0.3, 1.1))]
+    assert synthesize_1q(np.eye(2), rr) == []
 
 
 # -- two qubits -------------------------------------------------------------------
@@ -262,12 +283,14 @@ DEVICES = {
     "ecr with u3": ["u3", "ecr"],
     "trapped ion (rx ry rxx)": ["rx", "ry", "rxx"],
     "rzz with p and sx": ["p", "sx", "rzz"],
+    "iqm (r cz)": ["r", "cz"],
+    "r with rz": ["rz", "r", "cz"],
 }
 
 
 def _accepted(name):
     """Whether OpenQASM 2 programs can use ``name`` (qelib1.inc) and the simulator knows it."""
-    if name in ("ecr", "iswap", "dcx", "ryy", "rzx"):
+    if name in ("ecr", "iswap", "dcx", "ryy", "rzx", "r"):
         return False
     args = "(" + ", ".join("0.1" for _ in params_for(name)) + ")" if params_for(name) else ""
     operands = ", ".join(f"q[{i}]" for i in range(GATE_ARITY[name]))

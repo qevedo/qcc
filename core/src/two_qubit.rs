@@ -43,6 +43,9 @@ const VARIANTS: usize = 4;
 /// How much more a single-qubit gate between two two-qubit gates weighs under
 /// [`Objective::InCircuit`]: more than all the outer ones together.
 const INNER_WEIGHT: usize = 64;
+/// At most how many times the rotations and Paulis next to a gate are moved
+/// across it ([`TwoQubitSynth::dress`]).
+const MOVE_ROUNDS: usize = 4;
 
 /// `numpy.allclose` for one value: |a − b| ≤ atol + 1e-5 |b|.
 fn close(a: f64, b: f64, atol: f64) -> bool {
@@ -665,6 +668,10 @@ pub struct TwoQubitSynth {
     /// Whether three-CX syntheses prefer their CXs all the same way round
     /// ([`TwoQubitSynth::aligned`]).
     aligned: bool,
+    /// Whether dressing also moves π rotations about any axis
+    /// ([`move_flips`]) and moves again after a move
+    /// ([`TwoQubitSynth::with_flips`]).
+    flips: bool,
 }
 
 fn key(name: &str, params: &[f64], operands: [usize; 2]) -> GateKey {
@@ -711,8 +718,32 @@ impl TwoQubitSynth {
     pub fn like(&self) -> TwoQubitSynth {
         TwoQubitSynth {
             aligned: self.aligned,
+            flips: self.flips,
             ..TwoQubitSynth::default()
         }
+    }
+
+    /// This synthesis, dressing its circuits further when `flips`: after a
+    /// Pauli moves across a gate, the rotations next to it are moved again
+    /// (up to [`MOVE_ROUNDS`] times), and π rotations about any axis move
+    /// too ([`move_flips`]).
+    ///
+    /// For single-qubit bases of phased X rotations (`Basis1q::Zr` and
+    /// `Basis1q::Rr`), which price a unitary by its axis rather than its
+    /// angles, the single pass left a lone CX on `{r, cz}` with six gates
+    /// where three do (`r`, CZ, `r` on the target alone), and the Python
+    /// reference's lowerings of the standard gates 10% shorter in all. For
+    /// the other bases it changed 10 of the 300 benchmark compilations of
+    /// `paired.py`, some for the worse (a held-out Clifford+T circuit on the
+    /// chip with CX from 824 gates to 940), and cost 3-10% more time, so it
+    /// is only turned on for phased X rotations (`Lowering::new`).
+    pub fn with_flips(mut self, flips: bool) -> TwoQubitSynth {
+        self.flips = flips;
+        self
+    }
+
+    pub fn flips(&self) -> bool {
+        self.flips
     }
 
     /// `u` as native `basis` gates and single-qubit unitaries, in time order.
@@ -966,68 +997,101 @@ impl TwoQubitSynth {
                 }
                 Step::Gate(name, params, operands) => (name.clone(), params.clone(), *operands),
             };
-            let axes = self.commuting_axes(&name, &params, operands);
-            for q in operands {
-                for &axis in &axes[q] {
-                    let before = match neighbour(&work, i, q, -1) {
-                        Some(b) => b,
-                        None => {
-                            work.insert(i, Step::U(q, M2::IDENTITY));
-                            i += 1;
-                            i - 1
-                        }
-                    };
-                    let after = match neighbour(&work, i, q, 1) {
-                        Some(a) => a,
-                        None => {
-                            work.insert(i + 1, Step::U(q, M2::IDENTITY));
-                            i + 1
-                        }
-                    };
-                    let (b, a) = (local(&work[before]), local(&work[after]));
-                    let pair_cost = |b: &M2, a: &M2| {
-                        step_cost(&work, before, b, cost, objective)
-                            + step_cost(&work, after, a, cost, objective)
-                    };
-                    let mut best_cost = pair_cost(&b, &a);
-                    let mut best_angle = None;
-                    for angle in candidate_angles(axis, &b, &a) {
-                        let r = rotation(axis, angle);
-                        let c = pair_cost(&(r.adjoint() * b), &(a * r));
-                        if c < best_cost {
-                            (best_cost, best_angle) = (c, Some(angle));
-                        }
-                    }
-                    if let Some(angle) = best_angle {
-                        let r = rotation(axis, angle);
-                        set_local(&mut work[before], r.adjoint() * b);
-                        set_local(&mut work[after], a * r);
-                    }
+            // A Pauli moved across the gate changes the rotations next to
+            // it, which may then move across it too, and so on: every move
+            // lowers the cost, so this ends.
+            for _ in 0..if self.flips { MOVE_ROUNDS } else { 1 } {
+                i = self.move_commuting(&mut work, i, &name, &params, operands, cost, objective);
+                i = self.move_paired(&mut work, i, cost, objective);
+                let (paulis, mut flips);
+                (i, paulis) = self.move_paulis(&mut work, i, cost, objective);
+                flips = false;
+                if self.flips {
+                    (i, flips) = move_flips(&mut work, i, cost, objective);
+                }
+                if !paulis && !flips {
+                    break;
                 }
             }
-            i = self.move_paired(&mut work, i, cost, objective);
-            i = self.move_paulis(&mut work, i, cost, objective);
             i += 1;
         }
         work.retain(|s| !matches!(s, Step::U(_, m) if m.close(&M2::IDENTITY, 1e-8)));
         work
     }
 
+    /// Move rotations that commute with gate `i` (named `name`) across it
+    /// when that cheapens its neighbours; returns the gate's (possibly
+    /// shifted) index.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn move_commuting(
+        &mut self,
+        work: &mut Vec<Step>,
+        mut i: usize,
+        name: &str,
+        params: &[f64],
+        operands: [usize; 2],
+        cost: &dyn Fn(&M2) -> usize,
+        objective: Objective,
+    ) -> usize {
+        let axes = self.commuting_axes(name, params, operands);
+        for q in operands {
+            for &axis in &axes[q] {
+                let before = match neighbour(work, i, q, -1) {
+                    Some(b) => b,
+                    None => {
+                        work.insert(i, Step::U(q, M2::IDENTITY));
+                        i += 1;
+                        i - 1
+                    }
+                };
+                let after = match neighbour(work, i, q, 1) {
+                    Some(a) => a,
+                    None => {
+                        work.insert(i + 1, Step::U(q, M2::IDENTITY));
+                        i + 1
+                    }
+                };
+                let (b, a) = (local(&work[before]), local(&work[after]));
+                let pair_cost = |b: &M2, a: &M2| {
+                    step_cost(work, before, b, cost, objective)
+                        + step_cost(work, after, a, cost, objective)
+                };
+                let mut best_cost = pair_cost(&b, &a);
+                let mut best_angle = None;
+                for angle in candidate_angles(axis, &b, &a) {
+                    let r = rotation(axis, angle);
+                    let c = pair_cost(&(r.adjoint() * b), &(a * r));
+                    if c < best_cost {
+                        (best_cost, best_angle) = (c, Some(angle));
+                    }
+                }
+                if let Some(angle) = best_angle {
+                    let r = rotation(axis, angle);
+                    set_local(&mut work[before], r.adjoint() * b);
+                    set_local(&mut work[after], a * r);
+                }
+            }
+        }
+        i
+    }
+
     /// Move a Pauli product P⊗Q across Clifford gate `i` if that cheapens its
-    /// neighbours: G (P⊗Q) = (P'⊗Q') G. Returns the (possibly shifted) index of the gate.
+    /// neighbours: G (P⊗Q) = (P'⊗Q') G. Returns the (possibly shifted) index
+    /// of the gate, and whether a product moved.
     fn move_paulis(
         &mut self,
         work: &mut Vec<Step>,
         mut i: usize,
         cost: &dyn Fn(&M2) -> usize,
         objective: Objective,
-    ) -> usize {
+    ) -> (usize, bool) {
         let Step::Gate(name, params, operands) = &work[i] else {
-            return i;
+            return (i, false);
         };
         let images = self.pauli_images(&name.clone(), &params.clone(), *operands);
         if images.is_empty() {
-            return i;
+            return (i, false);
         }
         i = ensure_neighbours(work, i);
         let slots = neighbour_slots(work, i);
@@ -1046,13 +1110,126 @@ impl TwoQubitSynth {
                 (best_cost, best) = (c, Some(moved));
             }
         }
-        if let Some(moved) = best {
-            for (j, m) in slots.into_iter().zip(moved) {
+        let moved = best.is_some();
+        if let Some(best) = best {
+            for (j, m) in slots.into_iter().zip(best) {
                 set_local(&mut work[j], m);
             }
         }
-        i
+        (i, moved)
     }
+}
+
+/// Move a π rotation about any axis across gate `i` when its image there is
+/// a product, if that cheapens the neighbours.
+///
+/// A π rotation `P` (a traceless unitary, up to phase) on one qubit of a
+/// gate `G` may come out as `G P G† = M ⊗ Q` with `Q` a Pauli on the other
+/// qubit: through CZ, any π rotation about an axis in the XY plane comes out
+/// as itself times Z on the other qubit, and through a CX's control as itself
+/// times X on the target. [`TwoQubitSynth::move_paulis`] tries the Paulis
+/// only, and moving a Z rotation then a Pauli then the Z rotation back, which
+/// reaches the others, is three moves that need not each be cheaper. The
+/// rotation tried is the one that cancels the single-qubit step before the
+/// gate (`P = b†`, when `b` is a π rotation), or the one whose image cancels
+/// the step after it (`M = a`). Without a Z gate (IQM's `{r, cz}`), a π
+/// rotation on a CZ's control is one gate and the Z rotation it would leave
+/// behind two, so this is what removes the control's gates from a lone CX:
+/// `r(π, ψ)` on the control on both sides of a CZ is `Z` on its target.
+/// Returns the (possibly shifted) index of the gate, and whether a rotation
+/// moved.
+fn move_flips(
+    work: &mut Vec<Step>,
+    mut i: usize,
+    cost: &dyn Fn(&M2) -> usize,
+    objective: Objective,
+) -> (usize, bool) {
+    let Step::Gate(name, params, operands) = &work[i] else {
+        return (i, false);
+    };
+    let g = oriented(name, params, *operands);
+    i = ensure_neighbours(work, i);
+    let slots = neighbour_slots(work, i);
+    let locals = slots.map(|j| local(&work[j]));
+    let mut best_cost = slots_cost(work, slots, locals, cost, objective);
+    let mut best = None;
+    let paulis = [M2::IDENTITY, pauli(0), pauli(1), pauli(2)];
+    for side in 0..2 {
+        let other = 1 - side;
+        let (b, a) = (locals[side], locals[2 + side]);
+        // (P before the gate on `side`, M after it, Q after it on `other`).
+        let mut flips: Vec<(M2, M2, M2)> = Vec::new();
+        if is_flip(&b) {
+            let p = b.adjoint();
+            let e = g * on_side(&p, &M2::IDENTITY, side) * g.adjoint();
+            for q in &paulis {
+                if let Some(m) = product_factor(&e, q, side) {
+                    flips.push((p, m, *q));
+                    break;
+                }
+            }
+        }
+        if is_flip(&a) {
+            for q in &paulis {
+                let e = g.adjoint() * on_side(&a, q, side) * g;
+                if let Some(p) = product_factor(&e, &M2::IDENTITY, side) {
+                    flips.push((p, a, *q));
+                    break;
+                }
+            }
+        }
+        // a G b = (a M† ⊗ Q†) G (P b ⊗ 1), since G (P ⊗ 1) = (M ⊗ Q) G.
+        for (p, m, q) in flips {
+            let mut moved = locals;
+            moved[side] = p * locals[side];
+            moved[2 + side] = locals[2 + side] * m.adjoint();
+            moved[2 + other] = locals[2 + other] * q.adjoint();
+            let c = slots_cost(work, slots, moved, cost, objective);
+            if c < best_cost {
+                (best_cost, best) = (c, Some(moved));
+            }
+        }
+    }
+    let moved = best.is_some();
+    if let Some(best) = best {
+        for (j, m) in slots.into_iter().zip(best) {
+            set_local(&mut work[j], m);
+        }
+    }
+    (i, moved)
+}
+
+/// Whether `u` is a π rotation (traceless), up to phase.
+fn is_flip(u: &M2) -> bool {
+    (u.0[0][0] + u.0[1][1]).norm() < 1e-9
+}
+
+/// `m` on qubit `side` and `q` on the other.
+fn on_side(m: &M2, q: &M2, side: usize) -> M4 {
+    if side == 0 { kron(m, q) } else { kron(q, m) }
+}
+
+/// `M` with `e = on_side(M, q, side)`, if `e` is such a product.
+fn product_factor(e: &M4, q: &M2, side: usize) -> Option<M2> {
+    // Tr over the other qubit against q: Σ |q_kl|² = 2 for a Pauli or 1.
+    let mut m = M2::IDENTITY.scale(ZERO);
+    for i in 0..2 {
+        for j in 0..2 {
+            let mut sum = ZERO;
+            for k in 0..2 {
+                for l in 0..2 {
+                    let entry = if side == 0 {
+                        e.0[2 * i + k][2 * j + l]
+                    } else {
+                        e.0[2 * k + i][2 * l + j]
+                    };
+                    sum += entry * q.0[k][l].conj();
+                }
+            }
+            m.0[i][j] = sum.scale(0.5);
+        }
+    }
+    on_side(&m, q, side).close(e, 1e-9).then_some(m)
 }
 
 /// Give both qubits of gate `i` a single-qubit step on each side; returns the
@@ -1430,6 +1607,55 @@ mod tests {
                         || matches!(s, Step::Gate(n, ..) if n == native)));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn dressing_with_flips_is_exact_and_shortens_cx_on_phased_x_bases() {
+        // Exact on random unitaries and the standard gates, for {r, cz} and
+        // {rz, r, cz}, and never costlier than the single pass on them in
+        // total; a lone CX is r, CZ, r on its target, which the single
+        // pass misses (it leaves gates on the control).
+        let mut rng = Rng::new(23);
+        let mut samples: Vec<M4> = (0..60).map(|_| rng.unitary4()).collect();
+        samples.extend(standard_2q());
+        let total = |steps: &[Step], cost: &dyn Fn(&M2) -> usize| -> usize {
+            steps
+                .iter()
+                .map(|s| match s {
+                    Step::U(_, m) => cost(m),
+                    Step::Gate(..) => 1,
+                })
+                .sum()
+        };
+        let cx = crate::gates::matrix_2q("cx", &[]).unwrap();
+        for set in [&["r"][..], &["rz", "r"]] {
+            let bases_1q = bases_for(&set.iter().map(|s| s.to_string()).collect());
+            let cost = |m: &M2| count_1q(m, &bases_1q);
+            let basis = two_qubit_basis("cz").unwrap();
+            let (mut plain, mut flips) =
+                (TwoQubitSynth::new(), TwoQubitSynth::new().with_flips(true));
+            let (mut sum_plain, mut sum_flips) = (0, 0);
+            for u in &samples {
+                let a = plain
+                    .synthesize(u, &basis, Some(&cost), Objective::Alone)
+                    .unwrap();
+                let b = flips
+                    .synthesize(u, &basis, Some(&cost), Objective::Alone)
+                    .unwrap();
+                assert!(implements(&b, u), "{set:?}");
+                sum_plain += total(&a, &cost);
+                sum_flips += total(&b, &cost);
+            }
+            assert!(sum_flips <= sum_plain, "{set:?}: {sum_flips} > {sum_plain}");
+            let steps = flips
+                .synthesize(&cx, &basis, Some(&cost), Objective::Alone)
+                .unwrap();
+            assert_eq!(total(&steps, &cost), 3, "{set:?}");
+            let lone = plain
+                .synthesize(&cx, &basis, Some(&cost), Objective::Alone)
+                .unwrap();
+            assert!(total(&lone, &cost) > 3, "{set:?}");
         }
     }
 

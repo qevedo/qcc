@@ -1321,7 +1321,12 @@ pub(crate) fn lowered_to_cx(
     instructions: &[Instruction],
     native: &[String],
 ) -> Option<Vec<Instruction>> {
-    let via = if native.iter().any(|g| g == "cx") {
+    let via = if native.iter().any(|g| g == "r") {
+        // The network reads Z rotations between CXs; phased X rotations
+        // hide them. Read the circuit in IBM's gates instead: the network's
+        // result goes through the pipeline for `native` all the same.
+        ["rz", "sx", "x", "cx"].map(String::from).to_vec()
+    } else if native.iter().any(|g| g == "cx") {
         native.to_vec()
     } else {
         through_cx(native)?
@@ -1487,11 +1492,13 @@ mod tests {
 
     #[test]
     fn compiled_circuits_are_equivalent_and_native() {
-        let devices: [&[&str]; 4] = [
+        let devices: [&[&str]; 6] = [
             &["rz", "sx", "x", "cx"],
             &["rz", "rx", "cz"],
             &["u3", "ecr"],
             &["rx", "ry", "rxx"],
+            &["rz", "r", "cz"],
+            &["r", "cz"],
         ];
         let mut rng = Rng::new(9);
         for device in devices {
@@ -2020,6 +2027,48 @@ mod tests {
     }
 
     #[test]
+    fn phased_x_devices_get_pauli_networks_too() {
+        // The network reads Z rotations between CXs, which a circuit lowered
+        // to phased X rotations hides; it is read in IBM's gates instead, so
+        // {r, cz} and {rz, r, cz} keep as few two-qubit gates as {rz, sx, x,
+        // cz}, and stay exact.
+        let mut rng = Rng::new(41);
+        let mut fewer = 0;
+        for _ in 0..6 {
+            let n = 5;
+            let circuit = pauli_exponentials(&mut rng, n, 6);
+            let compile = |names: &[&str]| {
+                let (out, wires) =
+                    compile_relabelling(circuit.clone(), natives(names), Relabel::Always).unwrap();
+                assert!(out.iter().all(|i| names.contains(&i.name.as_str())));
+                assert!(dense_equal_up_to_phase(
+                    &circuit_unitary(&restored(out.clone(), wires), n),
+                    &circuit_unitary(&circuit, n),
+                    1e-7
+                ));
+                cost(&out).0
+            };
+            let ibm = compile(&["rz", "sx", "x", "cz"]);
+            for names in [&["r", "cz"][..], &["rz", "r", "cz"]] {
+                assert_eq!(compile(names), ibm, "{names:?}");
+            }
+            let direct = cost(
+                &pipeline(
+                    &circuit,
+                    &natives(&["r", "cz"]),
+                    true,
+                    Last::Carrying,
+                    &fresh(),
+                )
+                .unwrap()
+                .0,
+            );
+            fewer += usize::from(ibm < direct.0);
+        }
+        assert!(fewer >= 3, "{fewer}");
+    }
+
+    #[test]
     fn networks_are_judged_one_by_one() {
         // A circuit of `two` CXs and `one` Z rotations.
         let circuit = |two: usize, one: usize| -> Candidate {
@@ -2303,6 +2352,8 @@ mod tests {
             &["rz", "sx", "x", "cx"][..],
             &["u3", "cx"],
             &["rx", "ry", "rxx"],
+            &["r", "cz"],
+            &["rz", "r", "cz"],
         ] {
             let lowering = Lowering::new(natives(native));
             for _ in 0..50 {

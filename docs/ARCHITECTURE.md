@@ -105,8 +105,9 @@ the 16-qubit QFT with CZ went 1421 → 1340 gates.
    `native_gates` with the fewest native gates, keeping the cheapest of the
    routes that apply (fewest two-qubit gates first, then fewest gates):
    - *Single-qubit gates*: a ZYZ Euler decomposition emitted in the device's
-     single-qubit basis (`rz`+`sx`[+`x`], `rz`+`rx`, `rz`+`ry`, `rx`+`ry` or
-     `u3`), which is optimal for each basis.
+     single-qubit basis (`rz`+`sx`[+`x`], `rz`+`rx`, `rz`+`ry`, `rx`+`ry`,
+     `u3`, `rz`+`r` or `r` alone, where `r(θ, φ) = Rz(φ) Rx(θ) Rz(-φ)` is
+     IQM's phased X rotation), which is optimal for each basis.
    - *Two-qubit gates*: a KAK decomposition. The Weyl-chamber point of the
      gate fixes the minimal number of native two-qubit gates (0–3 for CX-like
      gates `cx`, `cz`, `cy`, `ch`, `ecr`; one per non-zero coordinate for

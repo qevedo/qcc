@@ -50,13 +50,13 @@ __all__ = ["compile", "device_from_backend", "from_qiskit", "to_qiskit"]
 # through its Qiskit definition.
 _KNOWN = {
     "id", "x", "y", "z", "h", "s", "sdg", "t", "tdg", "sx", "sxdg",
-    "rx", "ry", "rz", "p", "u1", "u2", "u3", "u",
+    "rx", "ry", "rz", "p", "u1", "u2", "u3", "u", "r",
     "cx", "cy", "cz", "ch", "csx", "swap", "iswap", "dcx", "ecr",
     "cp", "cu1", "crx", "cry", "crz", "rxx", "ryy", "rzz", "rzx", "cu3", "cu",
     "ccx", "cswap",
 }  # fmt: skip
 # Gates QCC can compile to, among those a backend may offer.
-_NATIVE_1Q = {"rz", "p", "u1", "sx", "x", "rx", "ry", "u3", "u"}
+_NATIVE_1Q = {"rz", "p", "u1", "sx", "x", "rx", "ry", "r", "u3", "u"}
 _NATIVE_2Q = {"cx", "cz", "cy", "ch", "ecr", "rxx", "ryy", "rzz", "rzx", "iswap"}
 # The registers of a circuit read from Qiskit: all its bits, in its order.
 _QREG, _CREG = "q", "c"
@@ -177,8 +177,8 @@ def device_from_backend(backend, name: str | None = None) -> DeviceSpec:
         )
     if not _universal_1q(native):
         raise ValueError(
-            f"{name} offers no single-qubit gate set QCC compiles to yet (u, or a Z "
-            f"rotation with sx, rx or ry); it has: {', '.join(sorted(offered))}"
+            f"{name} offers no single-qubit gate set QCC compiles to yet (u, r, "
+            f"or a Z rotation with sx, rx or ry); it has: {', '.join(sorted(offered))}"
         )
     coupling = target.build_coupling_map()
     if coupling is None:
@@ -201,7 +201,7 @@ def device_from_backend(backend, name: str | None = None) -> DeviceSpec:
 def _universal_1q(native: set[str]) -> bool:
     z = native & {"rz", "p", "u1"}
     return bool(
-        native & {"u", "u3"}
+        native & {"u", "u3", "r"}
         or (z and native & {"sx", "rx", "ry"})
         or {"rx", "ry"} <= native
     )

@@ -1,16 +1,18 @@
 """Compile the same circuits with QCC, Qiskit, pytket and UCC, and compare.
 
     pip install qiskit pytket ucc     # besides qevedo-compiler; UCC needs Python 3.12-3.13
-    python benchmarks/compilation/run.py [--sizes 8 16 32]
+    python benchmarks/compilation/run.py [--sizes 8 16 32] [--gates r cz]
 
 Every compiler gets the same OpenQASM 2 input (circuits.py) and compiles it
 for an IBM-style gate set, {rz, sx, x, cx}, with every qubit coupled to every
-other (no routing):
+other (no routing). `--gates r cz` compiles for IQM's gate set instead
+(phased X rotations and CZ) and writes results/compilation_r_cz.csv:
 
 - QCC: qevedo.compiler's default pipeline (the Rust core);
 - Qiskit: transpile at optimization level 3;
-- pytket: FullPeepholeOptimise, then a rebase to the gate set;
-- UCC: ucc.compile, its default pipeline.
+- pytket: FullPeepholeOptimise, then a rebase to the gate set (PhasedX for r);
+- UCC: ucc.compile, its default pipeline (skipped where it cannot target the
+  gate set).
 
 Qiskit, pytket and QCC may remove SWAP gates by relabelling the output
 qubits (Qiskit's ElidePermutations, pytket's implicit wire swaps, QCC's
@@ -89,13 +91,18 @@ def pytket(qasm: str, n: int):
     circuit = circuit_from_qasm_str(qasm)
     start = time.perf_counter()
     FullPeepholeOptimise().apply(circuit)
-    AutoRebase({OpType.CX, OpType.Rz, OpType.SX, OpType.X}).apply(circuit)
+    types = {"rz": OpType.Rz, "sx": OpType.SX, "x": OpType.X, "cx": OpType.CX}
+    types.update(cz=OpType.CZ, r=OpType.PhasedX)
+    AutoRebase({types[g] for g in GATES}).apply(circuit)
     seconds = time.perf_counter() - start
     two, total = circuit.n_2qb_gates(), circuit.n_gates
 
     def unitary():
-        circuit.replace_implicit_wire_swaps()
-        return Operator(QuantumCircuit.from_qasm_str(circuit_to_qasm_str(circuit)))
+        # OpenQASM 2 has no PhasedX: check a copy rebased to qelib1 gates.
+        copy = circuit.copy()
+        copy.replace_implicit_wire_swaps()
+        AutoRebase({OpType.CX, OpType.Rz, OpType.SX, OpType.X}).apply(copy)
+        return Operator(QuantumCircuit.from_qasm_str(circuit_to_qasm_str(copy)))
 
     return two, total, seconds, unitary
 
@@ -126,13 +133,18 @@ def available() -> dict:
             out[name] = run
         except ImportError:
             print(f"skipping {name}: not installed")
+        except Exception as error:
+            print(f"skipping {name}: cannot compile to {GATES}: {error}")
     return out
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--sizes", type=int, nargs="+", default=[8, 16, 32])
+    parser.add_argument("--gates", nargs="+", default=GATES)
     args = parser.parse_args()
+    default = args.gates == GATES
+    GATES[:] = args.gates
     compilers = available()
     rows = []
     for family in FAMILIES:
@@ -158,7 +170,8 @@ def main() -> None:
                     f"{seconds:8.3f} s {'' if verified == '' else 'ok' if verified else 'WRONG'}",
                     flush=True,
                 )
-    out = HERE / "results" / "compilation.csv"
+    name = "compilation" if default else "compilation_" + "_".join(GATES)
+    out = HERE / "results" / f"{name}.csv"
     out.parent.mkdir(exist_ok=True)
     with out.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))

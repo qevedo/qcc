@@ -16,7 +16,7 @@ Rust core compiled to WebAssembly.
 
 - QCC IR (`Circuit`, `Instruction`, `DeviceSpec`)
 - OpenQASM 2 and 3 frontend and emitter, built on [`openqasm`](https://pypi.org/project/openqasm) 3.x ([repository](https://github.com/qevedo/openqasm))
-- Lowering to any device's native gates with the fewest gates (Euler and KAK synthesis, optimal two-qubit gate counts) and peephole optimization
+- Lowering to any device's native gates with the fewest gates (Euler and KAK synthesis, optimal two-qubit gate counts) and peephole optimization, phased X rotations included (IQM's `{r, cz}`: 0.946× Qiskit's two-qubit gates and 0.545× its gates in all on the benchmark, [results](benchmarks/compilation/README.md#phased-x-rotations-iqms-gate-set))
 - Real machines by name (`qcc devices`: IBM Heron, Nighthawk and Eagle processors, IonQ Forte, Quantinuum H2 and Helios), layouts of any size (line, ring, grid, heavy-hex), and any Qiskit backend: `qevedo.compiler.qiskit.compile(circuit, backend)` returns a circuit ready to run on it ([python/README.md](python/README.md#compiling-for-a-real-machine))
 - CLI: `qcc compile input.qasm -o out.qasm --device ibm_fez [--qasm-version 3]` (a device's name or a profile YAML)
 - Multi-core (modular) quantum computers ([docs/MULTICORE.md](docs/MULTICORE.md)): mapping with Hungarian Qubit Assignment (HQA), a latency-aware HQA, FGP-rOEE and a naive mapper on any connected links between cores; routing inside each core with SABRE, optionally through fixed communication qubits; a timing model of links with a limited supply of EPR pairs; and benchmarks reproducing the published comparison and comparing with TeleSABRE

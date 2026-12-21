@@ -295,11 +295,15 @@ impl SynthesisCache {
 impl Lowering {
     pub fn new(native: impl IntoIterator<Item = String>) -> Lowering {
         let native: HashSet<String> = native.into_iter().map(|g| g.to_lowercase()).collect();
+        let bases_1q = bases_for(&native);
+        let phased = bases_1q
+            .iter()
+            .any(|b| matches!(b, Basis1q::Zr { .. } | Basis1q::Rr));
         Lowering {
-            bases_1q: bases_for(&native),
+            bases_1q,
             bases_2q: bases_2q(&native),
             native,
-            synth: TwoQubitSynth::new(),
+            synth: TwoQubitSynth::new().with_flips(phased),
             memo: FastMap::default(),
             memo_2q: FastMap::default(),
             shared: None,
@@ -314,7 +318,7 @@ impl Lowering {
         lowering.shared = Some(cache.for_native(&lowering.native));
         lowering.three_gates = Some(cache.three_gates.clone());
         if cache.aligned {
-            lowering.synth = TwoQubitSynth::aligned();
+            lowering.synth = TwoQubitSynth::aligned().with_flips(lowering.synth.flips());
         }
         lowering
     }

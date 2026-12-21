@@ -58,7 +58,9 @@ the compiler can lower them optimally.
 profile's `native_gates`, with the fewest gates:
 
 - single-qubit gates through an Euler decomposition into the device's
-  single-qubit basis (`rz`+`sx`, `rz`+`rx`, `rz`+`ry`, `rx`+`ry` or `u3`);
+  single-qubit basis (`rz`+`sx`, `rz`+`rx`, `rz`+`ry`, `rx`+`ry`, `u3`, or
+  the phased X rotation `r(θ, φ)`, with `rz` or alone, as on IQM's
+  machines: one `r` and at most one `rz`, or at most two `r`);
 - two-qubit gates through a KAK decomposition into the device's two-qubit
   gate (`cx`, `cz`, `cy`, `ch`, `ecr`, `rxx`, `ryy`, `rzz` or `rzx`), using
   the minimal number of two-qubit gates (at most 3; on a `cx` device, 1 for
@@ -174,10 +176,9 @@ Qiskit's own `transpile` reports it, so
 Estimator. `device_from_backend` gives the backend as a `DeviceSpec`, and
 `from_qiskit` and `to_qiskit` convert circuits.
 
-Not yet: control flow, unbound parameters and delays (bind parameters first),
-and machines whose only single-qubit gate is a phased X rotation (IQM,
-Google), which need a gate set QCC does not synthesize to yet. For those,
-use the plugin below: Qiskit translates and QCC optimizes.
+Machines whose only single-qubit gate is a phased X rotation, `r(θ, φ)`
+(IQM's `{r, cz}`), compile the same way since 0.4.29. Not yet: control
+flow, unbound parameters and delays (bind parameters first).
 
 ## Inside Qiskit
 

@@ -26,8 +26,8 @@ cargo run --release --example multicore -- 100 10 # compare multi-core mappers
 | `lower.rs` | lowering one gate to the device's native gates (definitions or synthesis, whichever is cheaper), and the two-qubit syntheses one compilation shares across its pipelines (`SynthesisCache`), or a second, aligned set of them (`SynthesisCache::aligned`, `aligned_beside`), with the CX counts gathering asks for (`CxCounts`) |
 | `gates.rs` | matrices of the standard gates |
 | `linalg.rs` | small fixed-size complex matrices (2×2, 4×4) |
-| `one_qubit.rs` | optimal single-qubit synthesis (Euler angles) per native basis |
-| `two_qubit.rs` | two-qubit synthesis: KAK decomposition, templates (three-CX ones also with every CX on the same control: `TwoQubitSynth::aligned`), moving rotations across gates |
+| `one_qubit.rs` | optimal single-qubit synthesis (Euler angles) per native basis, phased X rotations (`r`) included |
+| `two_qubit.rs` | two-qubit synthesis: KAK decomposition, templates (three-CX ones also with every CX on the same control: `TwoQubitSynth::aligned`), moving rotations across gates (for phased X bases also π rotations about any axis, `move_flips`) |
 | `numeric.rs` | numerically found decompositions for iSWAP-like native gates |
 | `decompose.rs` | decompose one gate or unitary and check it (used by the playground) |
 | `routing/` | routing on a chip whose qubits are not all coupled: coupling graphs, perfect layouts and SABRE (see `routing/mod.rs`) |

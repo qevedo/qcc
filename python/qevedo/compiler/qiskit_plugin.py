@@ -33,7 +33,7 @@ __all__ = ["QCCOptimization", "QCCPlugin"]
 # Gates the QCC core reads, by Qiskit's names.
 _KNOWN = {
     "id", "x", "y", "z", "h", "s", "sdg", "t", "tdg", "sx", "sxdg",
-    "rx", "ry", "rz", "p", "u1", "u2", "u3", "u",
+    "rx", "ry", "rz", "p", "u1", "u2", "u3", "u", "r",
     "cx", "cy", "cz", "ch", "csx", "swap", "iswap", "dcx", "ecr",
     "cp", "cu1", "crx", "cry", "crz", "rxx", "ryy", "rzz", "rzx", "cu3", "cu",
     "ccx", "cswap",

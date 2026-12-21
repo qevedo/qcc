@@ -1,5 +1,5 @@
 //! Unitary matrices of the standard OpenQASM gates (`qelib1.inc`,
-//! `stdgates.inc`, and Qiskit for `ecr`, `iswap` and `rzx`), with their global
+//! `stdgates.inc`, and Qiskit for `ecr`, `iswap`, `rzx` and `r`), with their global
 //! phases. Matches `qevedo/compiler/synthesis/gates.py`.
 
 use crate::linalg::{C, I, M2, M4, ONE, ZERO, kron};
@@ -64,6 +64,18 @@ pub fn rz(theta: f64) -> M2 {
         C::from_polar(1.0, theta / 2.0),
     )
 }
+/// The phased X rotation `r(θ, φ) = exp(-iθ/2 (cos φ X + sin φ Y)) =
+/// Rz(φ) Rx(θ) Rz(-φ)`, Qiskit's `RGate`: the single-qubit gate of IQM's
+/// machines (`prx`), Google's (a phased X power) and Quantinuum's (U1q).
+pub fn r(theta: f64, phi: f64) -> M2 {
+    let (c, s) = ((theta / 2.0).cos(), (theta / 2.0).sin());
+    M2::new(
+        C::new(c, 0.0),
+        C::from_polar(s, -phi) * -I,
+        C::from_polar(s, phi) * -I,
+        C::new(c, 0.0),
+    )
+}
 pub fn phase(lam: f64) -> M2 {
     M2::new(ONE, ZERO, ZERO, C::from_polar(1.0, lam))
 }
@@ -123,7 +135,7 @@ pub fn signature(name: &str) -> Option<(usize, usize)> {
     Some(match name {
         "id" | "x" | "y" | "z" | "h" | "s" | "sdg" | "t" | "tdg" | "sx" | "sxdg" => (1, 0),
         "rx" | "ry" | "rz" | "p" | "phase" | "u1" => (1, 1),
-        "u2" => (1, 2),
+        "u2" | "r" => (1, 2),
         "u3" | "u" => (1, 3),
         "cx" | "cnot" | "cy" | "cz" | "ch" | "csx" | "swap" | "iswap" | "dcx" | "ecr"
         | "sqrt_swap" | "sqrt_iswap" => (2, 0),
@@ -158,6 +170,7 @@ pub fn matrix_1q(name: &str, p: &[f64]) -> Option<M2> {
         ("rz", [a]) => rz(*a),
         ("p" | "phase" | "u1", [a]) => phase(*a),
         ("u2", [phi, lam]) => u3(FRAC_PI_2, *phi, *lam),
+        ("r", [theta, phi]) => r(*theta, *phi),
         ("u3" | "u", [a, b, c]) => u3(*a, *b, *c),
         _ => return None,
     })
@@ -218,4 +231,25 @@ pub fn matrix_2q(name: &str, p: &[f64]) -> Option<M4> {
         ("cu", [a, b, c, g]) => controlled(&u3(*a, *b, *c).scale(C::from_polar(1.0, *g))),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_phased_x_rotation_is_a_conjugated_x_rotation() {
+        for (theta, phi) in [(0.3, 1.1), (std::f64::consts::PI, -2.0), (-1.7, 0.0)] {
+            let expected = rz(phi) * rx(theta) * rz(-phi);
+            let got = r(theta, phi);
+            for i in 0..2 {
+                for j in 0..2 {
+                    assert!((got.0[i][j] - expected.0[i][j]).norm() < 1e-12);
+                }
+            }
+        }
+        // r(θ, 0) = Rx(θ) and r(θ, π/2) = Ry(θ), exactly.
+        assert!((r(0.7, 0.0).0[0][1] - rx(0.7).0[0][1]).norm() < 1e-15);
+        assert!((r(0.7, FRAC_PI_2).0[1][0] - ry(0.7).0[1][0]).norm() < 1e-15);
+    }
 }

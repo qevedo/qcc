@@ -189,14 +189,16 @@ mod tests {
     fn every_standard_gate_decomposes_exactly() {
         let names = [
             "id", "x", "y", "z", "h", "s", "sdg", "t", "tdg", "sx", "sxdg", "rx", "ry", "rz", "p",
-            "u1", "u2", "u3", "u", "cx", "cy", "cz", "ch", "csx", "swap", "iswap", "dcx", "ecr",
-            "cp", "crx", "cry", "crz", "rxx", "ryy", "rzz", "rzx", "cu3", "cu", "ccx", "cswap",
+            "u1", "u2", "u3", "u", "r", "cx", "cy", "cz", "ch", "csx", "swap", "iswap", "dcx",
+            "ecr", "cp", "crx", "cry", "crz", "rxx", "ryy", "rzz", "rzx", "cu3", "cu", "ccx",
+            "cswap",
         ];
         for set in [
             &["rz", "sx", "x", "cx"][..],
             &["rx", "ry", "rxx"],
             &["u3", "ecr"],
             &["rz", "rx", "cz"],
+            &["r", "cz"],
         ] {
             for name in names {
                 let count = signature(name).unwrap().1;

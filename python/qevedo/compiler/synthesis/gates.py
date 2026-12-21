@@ -15,7 +15,7 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 
-__all__ = ["GATE_ARITY", "gate_matrix", "is_known_gate", "rx", "ry", "rz", "u3"]
+__all__ = ["GATE_ARITY", "gate_matrix", "is_known_gate", "r", "rx", "ry", "rz", "u3"]
 
 I2 = np.eye(2, dtype=complex)
 X = np.array([[0, 1], [1, 0]], dtype=complex)
@@ -39,6 +39,14 @@ def ry(theta: float) -> np.ndarray:
 
 def rz(theta: float) -> np.ndarray:
     return np.diag([cmath.exp(-0.5j * theta), cmath.exp(0.5j * theta)])
+
+
+def r(theta: float, phi: float) -> np.ndarray:
+    """The phased X rotation ``Rz(phi) Rx(theta) Rz(-phi)`` (Qiskit's ``RGate``)."""
+    c, s = math.cos(theta / 2), math.sin(theta / 2)
+    return np.array(
+        [[c, -1j * cmath.exp(-1j * phi) * s], [-1j * cmath.exp(1j * phi) * s, c]]
+    )
 
 
 def phase(lam: float) -> np.ndarray:
@@ -147,6 +155,7 @@ _PARAMETRIC: dict[str, tuple[int, Callable[..., np.ndarray]]] = {
     "phase": (1, phase),
     "u1": (1, phase),
     "u2": (2, lambda phi, lam: u3(math.pi / 2, phi, lam)),
+    "r": (2, r),
     "u3": (3, u3),
     "u": (3, u3),
     "cp": (1, lambda lam: controlled(phase(lam))),

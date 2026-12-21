@@ -121,6 +121,36 @@ def _xyx(u: np.ndarray) -> list[Op]:
     return _rz("rx", lam) + [("ry", (_wrap(-theta),))] + _rz("rx", phi)
 
 
+def _r(theta: float, psi: float) -> list[Op]:
+    return [("r", (_wrap(theta), _wrap(psi)))]
+
+
+# r(θ, ψ) = Rz(ψ) Rx(θ) Rz(-ψ) turns about an axis in the XY plane, and
+# Rz(φ) Ry(θ) Rz(λ) = Rz(φ + λ) r(θ, π/2 - λ): one r and at most one Z
+# rotation, and a π rotation is one r, r(π, (φ - λ + π)/2). Without a Z
+# gate, Rz(2(ψ2 - ψ1)) ≅ r(π, ψ2) r(π, ψ1), and one of the two merges:
+# U ≅ r(π, (φ - λ + π)/2) r(θ - π, π/2 - λ), at most two gates.
+def _zr(z: str) -> Callable[[np.ndarray], list[Op]]:
+    def emit(u: np.ndarray) -> list[Op]:
+        theta, phi, lam = euler_zyz(u)
+        if _is_zero(theta):
+            return _rz(z, phi + lam)
+        if abs(theta - math.pi) < TOL:
+            return _r(math.pi, (phi - lam + math.pi) / 2)
+        return _r(theta, math.pi / 2 - lam) + _rz(z, phi + lam)
+
+    return emit
+
+
+def _rr(u: np.ndarray) -> list[Op]:
+    theta, phi, lam = euler_zyz(u)
+    if abs(theta - math.pi) < TOL:
+        return _r(math.pi, (phi - lam + math.pi) / 2)
+    if _is_zero(phi + lam):
+        return [] if _is_zero(theta) else _r(theta, math.pi / 2 - lam)
+    return _r(theta - math.pi, math.pi / 2 - lam) + _r(math.pi, (phi - lam + math.pi) / 2)
+
+
 def _u3(name: str) -> Callable[[np.ndarray], list[Op]]:
     def emit(u: np.ndarray) -> list[Op]:
         theta, phi, lam = euler_zyz(u)
@@ -153,6 +183,12 @@ def bases_for(native: Collection[str]) -> list[Basis1q]:
         out.append(Basis1q("zyz", _zyz(z), _count_zyz))
     if "rx" in native and "ry" in native:
         out.append(Basis1q("xyx", _xyx, _count_xyx))
+    if "r" in native:
+        # With a Z gate, rr is never shorter than zr.
+        if z:
+            out.append(Basis1q("zr", _zr(z), _count_zr))
+        else:
+            out.append(Basis1q("rr", _rr, _count_rr))
     return out
 
 
@@ -193,6 +229,24 @@ def _count_zyz(u: np.ndarray, angles: Angles) -> int:
     if _is_zero(theta):
         return _nonzero(phi + lam)
     return 1 + _nonzero(lam, phi)
+
+
+def _count_zr(u: np.ndarray, angles: Angles) -> int:
+    theta, phi, lam = angles
+    if _is_zero(theta):
+        return _nonzero(phi + lam)
+    if abs(theta - math.pi) < TOL:
+        return 1
+    return 1 + _nonzero(phi + lam)
+
+
+def _count_rr(u: np.ndarray, angles: Angles) -> int:
+    theta, phi, lam = angles
+    if abs(theta - math.pi) < TOL:
+        return 1
+    if _is_zero(phi + lam):
+        return 0 if _is_zero(theta) else 1
+    return 2
 
 
 def _count_u3(u: np.ndarray, angles: Angles) -> int:

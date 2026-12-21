@@ -884,6 +884,12 @@ mod tests {
                 );
                 assert!(native.iter().any(|g| inst.name == *g));
             }
+            for inst in &out.instructions {
+                assert!(
+                    native.iter().any(|g| inst.name == *g),
+                    "{inst:?} is not native"
+                );
+            }
             // The input placed by the initial layout equals the output with
             // every state moved back from the final layout to the initial one.
             let placed: Vec<Instruction> = circuit
@@ -906,6 +912,9 @@ mod tests {
     fn routed_circuits_agree_up_to_their_layouts() {
         check(false, &["rz", "sx", "x", "cx"]);
         check(false, &["rz", "sx", "x", "cz"]);
+        // Phased X rotations, with and without a Z gate (IQM's {r, cz}).
+        check(false, &["r", "cz"]);
+        check(false, &["rz", "r", "cz"]);
         // With the device options: the wide search, and the usual routing
         // optimized beside it.
         let options = SabreOptions {
