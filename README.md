@@ -43,7 +43,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [python/README.md](python/R
 A new version in `python/pyproject.toml` (and `python/Cargo.toml`) on
 master, or a pushed tag `vX.Y.Z` that matches them, runs the tests, builds
 the package, publishes it to PyPI through trusted publishing and creates the
-tag and GitHub release (`.github/workflows/release.yml`).
+tag and GitHub release (`.github/workflows/release.yml`). A run that fails
+is retried up to three times (`retry-release.yml`).
 
 ## License
 
