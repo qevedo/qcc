@@ -53,6 +53,11 @@ by angles; a basis priced by its rotation axis needs moves that are not
 Paulis. Phase folding finds nothing without a Z gate (adder 106 CZs on
 `{r, cz}` against 85).
 
+**Release.** Version 0.4.29 is on master (0613001), but Release run
+50777280341 failed: both macOS wheel jobs were cancelled for lack of a
+hosted macOS runner, so nothing was published and qevedo.com was not
+updated. CI of the feature commit (ca7a08c) passed.
+
 **Next.** Phase folding and device profiles for phased X machines (Next 18).
 
 ## 2026-12-19 — Real machines: a device catalogue and a Qiskit bridge (not released)

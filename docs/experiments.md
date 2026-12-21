@@ -387,6 +387,8 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 
 ## Method lessons
 
+- **0.4.29 not on PyPI** (2026-12-21): Release run 50777280341 (commit 0613001) passed `check`, every test job, the sdist and the Ubuntu and Windows wheels, but both macOS wheel jobs were cancelled ("not acquired by Runner of type hosted even after multiple attempts"; macOS arm64 capacity), so publish and the GitHub release were skipped. Not rerun (reruns of the Release workflow are the owner's call); qevedo.com not updated, as it waits for PyPI. The site entries for it (benchmarks paragraph, methods entry, home highlight) are written up in the 2026-12-21 improvement-log entry's numbers; the next release ships this change.
+
 - **A new single-qubit basis needs the per-gate Rust/Python comparison** (2026-12-21): `test_native.py::test_each_gate_lowers_with_the_same_two_qubit_count` (Rust total within 1.05× of Python's) caught that the Rust dressing left a lone CX on `{r, cz}` at 6 gates where Python's 3; every other test passed. Add new gate sets to `DEVICES` in `test_synthesis.py` first.
 - **`paired.py` A/A on this VM** (2026-12-21): old against old read 1.000× (held-out Hamiltonian CZ) and 1.013× (plugin CZ) over 5 repetitions; a byte-identical new build read 1.014× / 1.039×, then 1.015× / 1.014× after `#[inline(always)]` on the refactored `move_commuting`. Differences under ~3% are noise here.
 - **qevedo.com still served 2026-12-17's pages on 2026-12-21** (Last-Modified Thu, 17 Dec 2026 09:50:33 GMT); the Actions list shows no Pages run after 2026-12-12. Reported to the owner again.
