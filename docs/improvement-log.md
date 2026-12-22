@@ -57,6 +57,10 @@ Paulis. Phase folding finds nothing without a Z gate (adder 106 CZs on
 50777280341 failed: both macOS wheel jobs were cancelled for lack of a
 hosted macOS runner, so nothing was published and qevedo.com was not
 updated. CI of the feature commit (ca7a08c) passed.
+Rerun by the owner's session on 2026-12-21: the macOS wheels built and
+0.4.29 is on PyPI. qevedo.com has its entries since 2026-12-22 (phased X
+rotations; real machines and the Qiskit bridge, first released here).
+`retry-release.yml` now reruns a failed Release run by itself.
 
 **Next.** Phase folding and device profiles for phased X machines (Next 18).
 
