@@ -36,7 +36,7 @@ def main() -> None:
     for snapshot in SNAPSHOTS:
         backend = getattr(fake_provider, snapshot)()
         name = backend.name.replace("fake_", "ibm_")
-        device = device_from_backend(backend, name=name)
+        device = device_from_backend(backend, name=name, calibrated=False)
         processor = backend.processor_type
         family = f"{processor['family']} r{processor['revision']}"
         lines = [

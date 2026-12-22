@@ -103,10 +103,25 @@ measured a larger gain than any item above has given, on QCC's own outputs.
     JSON (GPi, GPi2, ZZ) and Quantinuum's (U1q, ZZPhase) from a compiled
     circuit; `if_test` and delays through `qevedo.compiler.qiskit`;
     parametric circuits compiled once and bound later.
-20. **Noise-aware layout from a backend's calibration** (2026-12-19).
-    `device_from_backend` drops the target's error rates; layout and
-    routing could weigh them. Also qubits or pairs out of service that
-    leave the coupling graph disconnected (not tested).
+20. **Noise-aware layout from a backend's calibration** (2026-12-19;
+    measured 2026-12-22, `benchmarks/ideas/noise_layout.py`,
+    `results/noise_layout.csv`). Couplers out of service are left out
+    since 2026-12-22 (see **Worked**). What is left is choosing among
+    working qubits: QCC's compiled circuits moved, gate for gate, by
+    Qiskit's `VF2PostLayout` to better qubits of the same wiring raise
+    the estimated success (product of 1 - error over gates and readouts,
+    geometric mean over the 16 benchmark circuits with measurements)
+    from 0.131 to 0.280 on the FakeFez snapshot, 0.178 to 0.388 on
+    FakeMarrakesh and 0.108 to 0.135 on FakeTorino; Qiskit level 3
+    (seed 0) reads 0.278, 0.362 and 0.158 with 10-11% more CZs. On
+    FakeTorino the move made 5 of 16 circuits worse (Qiskit's score
+    averages a qubit's gate errors; an exact product over the circuit's
+    own gates, keeping the start when nothing beats it, would not), and
+    Qiskit still leads there: its layouts sit on better qubits from the
+    start. To build: the search over same-wiring placements in the core
+    or the bridge (the used couplers' graph into the machine's, scored
+    exactly), behind `compile(circuit, backend)`; then error rates
+    inside placement and routing. Idle errors are not in the estimate.
 21. **Boundary-aware compilation** (2026-12-22; `benchmarks/ideas/boundary.py`,
     `benchmarks/ideas/results/boundary.csv`). Every qubit starts in |0> and
     ends measured, and QCC uses neither. A Python post-pass over QCC
@@ -137,6 +152,7 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 | Date | Version | Change | Effect |
 |---|---|---|---|
+| 2026-12-22 | unreleased | Qiskit bridge: `device_from_backend` leaves out couplers the backend reports with an error of 1 or more (failed calibration; `calibrated=False` keeps the machine as built), and `compile` uses the largest connected part of a device whose couplings no longer connect every qubit (before: `LoweringError`) | On five IBM snapshots (Fez, Torino, Marrakesh, Sherbrooke, Kingston) the 16 benchmark circuits used a broken coupler for 329, 263 and 113 gates on the first three; now none, for 1.6% more CZs on Fez (4796 → 4872) |
 | 2026-12-21 | 0.4.29 | Phased X rotations: `Basis1q::Zr` (`rz` + `r(θ, φ)`: one `r`, at most one `rz`) and `Basis1q::Rr` (`r` alone: at most two), `gates::r`, `r` known to the frontend, emitter (defined in the output), Qiskit bridge and plugin; for these bases the two-qubit dressing moves again after a Pauli moves and moves π rotations about any axis (`move_flips`, `TwoQubitSynth::with_flips`), and the Pauli network reads the circuit in `{rz, sx, x, cx}` (`lowered_to_cx`) | IQM's `{r, cz}` compiles (before: "no universal single-qubit basis"). `run.py --gates r cz`: 0.946× Qiskit's two-qubit gates, 0.545× its gates in all (pytket 0.998× / 1.592×, UCC 1.015× / 1.347×); lone CX 3 gates (was 6). All 300 `paired.py` jobs of the usual gate sets byte-identical, time 1.00–1.04× (A/A 1.00–1.01×) |
 | 2026-12-19 | not released | Real machines: `devices.py` (catalogue of IBM, IonQ and Quantinuum machines by name, layouts of any size) and `qiskit.py` (`compile(circuit, backend)` with QCC's own layout and routing, a Qiskit circuit back with its `TranspileLayout`). Python only | No compilation changes. 51 new tests: unitaries through the reported layout, observables, exact classical distributions, targets' own gate checks; `heavy_hex(8, 16)` equals IBM's 156-qubit Heron couplings |
 | 2026-12-19 | 0.4.28 | Windows only where they won: on a chip, the aligned second compilation (`compile_for_device`, `device.rs`) cuts the circuit into windows (`windowed_on_chip`) only if a windowed candidate won the usual one (`Compiled::windows_won`; `Chip::NO_WINDOWS` otherwise). Not exact in general, exact on every benchmark | All 300 `paired.py` compilations byte-identical to 0.4.27. Time (paired with 0.4.27's PyPI wheel, medians of 5, geo): chip CX 0.924× (3.78 → 3.45 s), CZ 0.924× (8.29 → 7.47 s); small chip 0.968× / 0.986×; chip QV-16 CX 837 → 555 ms, CZ 1693 → 1199 ms, QFT-16 CX 226 → 158 ms, CZ 578 → 385 ms, QV-8 0.67× / 0.69×; untouched paths 0.99–1.02× (3 reps, noise) |

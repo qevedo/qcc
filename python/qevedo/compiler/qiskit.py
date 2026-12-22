@@ -28,6 +28,8 @@ only, use the transpiler plugin instead (:mod:`qevedo.compiler.qiskit_plugin`).
 
 from __future__ import annotations
 
+import dataclasses
+
 from qiskit.circuit import (
     Barrier,
     ControlFlowOp,
@@ -150,7 +152,27 @@ def to_qiskit(circuit: Circuit) -> QuantumCircuit:
     return out
 
 
-def device_from_backend(backend, name: str | None = None) -> DeviceSpec:
+def _broken_pairs(target: Target, native: set[str]) -> set[tuple[int, int]]:
+    """Ordered pairs whose every two-qubit gate QCC could use is reported
+    with an error of 1 or more: providers mark a coupler that failed its
+    last calibration this way, and a gate on it returns noise."""
+    working: set[tuple[int, int]] = set()
+    broken: set[tuple[int, int]] = set()
+    for gate in native & _NATIVE_2Q:
+        for qargs, props in target[gate].items():
+            if qargs is None or len(qargs) != 2:
+                continue
+            error = None if props is None else props.error
+            if error is not None and error >= 1.0:
+                broken.add(tuple(qargs))
+            else:
+                working.add(tuple(qargs))
+    return broken - working
+
+
+def device_from_backend(
+    backend, name: str | None = None, *, calibrated: bool = True
+) -> DeviceSpec:
     """The couplings and gates of a Qiskit backend (or ``Target``), as a
     :class:`DeviceSpec` QCC can compile for.
 
@@ -158,8 +180,11 @@ def device_from_backend(backend, name: str | None = None) -> DeviceSpec:
     Braket, Quantinuum and others, and Qiskit's fake backends. The device
     keeps the gates QCC can compile to; a pair of qubits is coupled when
     the backend has a two-qubit gate on it, and the couplings are directed
-    when some pair is coupled one way only. A target without a coupling map
-    is all-to-all.
+    when some pair is coupled one way only. A coupler the backend reports
+    with an error of 1 or more (one that failed its last calibration) is
+    left out, so compiled circuits do not use it; ``calibrated=False`` keeps
+    every coupler, the machine as built. A target without a coupling map is
+    all-to-all.
 
     Raises ``ValueError`` when the backend's gates include none of the
     single-qubit sets or none of the two-qubit gates QCC compiles to.
@@ -185,6 +210,8 @@ def device_from_backend(backend, name: str | None = None) -> DeviceSpec:
         edges = [(a, b) for a in range(qubits) for b in range(a + 1, qubits)]
         return DeviceSpec(name, "all_to_all", qubits, edges, native)
     pairs = {(a, b) for a, b in coupling.get_edges() if a != b}
+    if calibrated:
+        pairs -= _broken_pairs(target, native)
     directed = any((b, a) not in pairs for a, b in pairs)
     if not directed:
         pairs = {(min(a, b), max(a, b)) for a, b in pairs}
@@ -237,8 +264,16 @@ def compile(
         raise ValueError(
             f"the circuit has {circuit.num_qubits} qubits and {device.name} has {device.qubits}"
         )
+    # Compile for the largest connected part of the machine; `physical`
+    # gives the machine's qubit for each of that part's.
+    part, physical = _connected_part(device)
+    if circuit.num_qubits > part.qubits:
+        raise ValueError(
+            f"the circuit has {circuit.num_qubits} qubits and the largest connected part "
+            f"of {device.name} has {part.qubits}"
+        )
     compiled = compile_circuit(
-        from_qiskit(circuit), CompileOptions(device=device, relabel_outputs=relabel_outputs)
+        from_qiskit(circuit), CompileOptions(device=part, relabel_outputs=relabel_outputs)
     )
     gates = get_standard_gate_name_mapping()
     routed = bool(compiled.initial_layout)
@@ -255,26 +290,62 @@ def compile(
     for inst in compiled.instructions:
         out.append(
             _operation(inst.name, inst.params, len(inst.qubits), gates),
-            [out.qubits[q.index] for q in inst.qubits],
+            [out.qubits[physical[q.index] if routed else q.index] for q in inst.qubits],
             [out.clbits[c.index] for c in inst.clbits],
         )
-    layout = _layout(circuit, out, compiled, routed)
+    layout = _layout(circuit, out, compiled, routed, physical)
     if layout is not None:
         out._layout = layout
     return out
 
 
-def _layout(circuit, out, compiled: Circuit, routed: bool) -> TranspileLayout | None:
+def _connected_part(device: DeviceSpec) -> tuple[DeviceSpec, list[int]]:
+    """The device itself when its couplings connect every qubit; otherwise
+    its largest connected part with the qubits renumbered, and the device's
+    qubit for each of the part's. A machine with a broken coupler or qubit
+    can fall apart this way."""
+    everything = list(range(device.qubits))
+    if device.topology == "all_to_all" or device.qubits < 2:
+        return device, everything
+    neighbours: dict[int, set[int]] = {q: set() for q in everything}
+    for a, b in device.edges:
+        neighbours[a].add(b)
+        neighbours[b].add(a)
+    seen: set[int] = set()
+    best: list[int] = []
+    for root in everything:
+        if root in seen:
+            continue
+        part, stack = {root}, [root]
+        while stack:
+            for other in neighbours[stack.pop()] - part:
+                part.add(other)
+                stack.append(other)
+        seen |= part
+        if len(part) > len(best):
+            best = sorted(part)
+    if len(best) == device.qubits:
+        return device, everything
+    small = {q: i for i, q in enumerate(best)}
+    edges = [(small[a], small[b]) for a, b in device.edges if a in small and b in small]
+    return dataclasses.replace(device, qubits=len(best), edges=edges), best
+
+
+def _layout(
+    circuit, out, compiled: Circuit, routed: bool, physical: list[int]
+) -> TranspileLayout | None:
     """Where the input's qubits start and end in ``out``, as Qiskit's
     transpiler reports it. None when nothing moved."""
     n = circuit.num_qubits
     size = out.num_qubits
     if routed:
-        start = {q.index: p.index for q, p in compiled.initial_layout.items()}
+        start = {q.index: physical[p.index] for q, p in compiled.initial_layout.items()}
+        moved = {q.index: physical[p.index] for q, p in compiled.output_permutation.items()}
     else:
         start = {v: v for v in range(n)}
+        moved = {q.index: p.index for q, p in compiled.output_permutation.items()}
     end = dict(start)
-    end.update({q.index: p.index for q, p in compiled.output_permutation.items()})
+    end.update(moved)
     if not routed and end == start:
         return None
     # Virtual qubits: the input's, then ancillas for the machine's other

@@ -173,7 +173,7 @@ the circuit's classical bits and registers, so counts read as they would for
 the circuit you wrote. `isa.layout` says where each qubit starts and ends, as
 Qiskit's own `transpile` reports it, so
 `observable.apply_layout(isa.layout)` prepares an observable for an
-Estimator. `device_from_backend` gives the backend as a `DeviceSpec`, and
+Estimator. Couplers the backend reports as failed (an error of 1) are not used. `device_from_backend` gives the backend as a `DeviceSpec`, and
 `from_qiskit` and `to_qiskit` convert circuits.
 
 Machines whose only single-qubit gate is a phased X rotation, `r(θ, φ)`

@@ -8,6 +8,53 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-22 — Broken couplers left out, and what better qubits would give (no release)
+
+An interactive session of the owner's. The Qiskit bridge changed; the core
+did not.
+
+**What.** `benchmarks/ideas/noise_layout.py` compiles the benchmark
+circuits (8 and 16 qubits, all measured) for three IBM calibration
+snapshots and estimates each result's success as the product of
+(1 - error) over its gates and readouts. Its first run found a fault, not
+a gain: QCC put gates on couplers the snapshot reports with an error of 1,
+the provider's mark for a failed calibration (329 gates on FakeFez over
+the 16 circuits, 263 on FakeTorino, 113 on FakeMarrakesh). A circuit like
+that returns noise on the machine.
+
+**Fixed.** `device_from_backend` now leaves those couplers out
+(`calibrated=False` keeps them: the profile generator uses it, so shipped
+profiles stay the machine as built). Without them FakeTorino's qubit 86 is
+cut off, and the core refuses a graph that is not connected, so `compile`
+now takes the largest connected part of any device, renumbers it for the
+core and writes the result back on the machine's qubits (layout
+included). Tests: no compiled gate on a broken coupler on three
+snapshots, distributions kept, a device in two parts, the refusal when
+the circuit does not fit the part; four mutations of the new code each
+fail a test. 295 tests pass; `benchmarks/compilation/check.py` passes.
+
+**Measured, the idea itself** (`results/noise_layout.csv`, after the
+fix). Moving each compiled circuit to better qubits of the same wiring
+(Qiskit's `VF2PostLayout` as the searcher; gate counts unchanged,
+distributions checked up to 20 qubits):
+
+| Snapshot | QCC | QCC moved | Qiskit level 3 (seed 0) | CZs QCC / Qiskit |
+|---|---|---|---|---|
+| FakeFez | 0.131 | 0.280 | 0.278 | 4872 / 5381 |
+| FakeMarrakesh | 0.178 | 0.388 | 0.362 | 4864 / 5381 |
+| FakeTorino | 0.108 | 0.135 | 0.158 | 4906 / 5464 |
+
+Geometric mean of the estimated success over the 16 circuits. Not a
+publishable comparison (one seed, an estimate without idle errors, our
+own circuits); it says where QCC stands: with 10% fewer CZs it still
+loses to Qiskit on expected success until it chooses its qubits by the
+calibration, and with the move it is level or ahead on two of three
+snapshots. On FakeTorino the move made 5 circuits worse by this
+estimate, since Qiskit's score is not the exact product.
+
+**Next.** **Next** 20 in `experiments.md`: the same-wiring search with an
+exact score inside `compile(circuit, backend)`.
+
 ## 2026-12-22 — An idea measured: boundary-aware compilation (no release)
 
 An interactive session of the owner's. No code of the compiler changed.

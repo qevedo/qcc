@@ -298,7 +298,18 @@ def test_snapshots_match_ibm_fake_backends():
     for snapshot, name in [("FakeFez", "ibm_fez"), ("FakeSherbrooke", "ibm_sherbrooke")]:
         backend = getattr(fake, snapshot)()
         live, shipped = device_from_backend(backend), get_device(name)
-        assert sorted(live.edges) == sorted(shipped.edges)
+        # The shipped profile is the machine as built; the live device
+        # leaves out the couplers this snapshot reports as broken.
+        built = {(a, b) for a, b in backend.target.build_coupling_map().get_edges()}
+        if not shipped.directed_edges:
+            built = {(min(a, b), max(a, b)) for a, b in built}
+        assert sorted(built) == sorted(shipped.edges)
+        broken = set(shipped.edges) - set(live.edges)
+        assert broken and set(live.edges) < set(shipped.edges)
+        assert device_from_backend(backend, calibrated=False).edges == sorted(shipped.edges)
+        two_qubit = "cz" if "cz" in backend.target.operation_names else "ecr"
+        for pair in shipped.edges:
+            assert (backend.target[two_qubit][pair].error >= 1.0) == (pair in broken)
         assert live.native_gates == shipped.native_gates
         assert live.directed_edges == shipped.directed_edges
         circuit = _random_circuit(qiskit, 6, 3, measure=True)
@@ -306,6 +317,72 @@ def test_snapshots_match_ibm_fake_backends():
         for item in out.data:
             wires = tuple(out.find_bit(q).index for q in item.qubits)
             assert backend.target.instruction_supported(item.operation.name, wires)
+
+
+def _on_used_qubits(qiskit, circuit):
+    """The circuit on the qubits it touches only, so a circuit compiled
+    for a large machine can be simulated."""
+    used = sorted({circuit.find_bit(q).index for item in circuit.data for q in item.qubits})
+    small = {q: i for i, q in enumerate(used)}
+    out = qiskit.QuantumCircuit(len(used), circuit.num_clbits)
+    for item in circuit.data:
+        out.append(
+            item.operation,
+            [small[circuit.find_bit(q).index] for q in item.qubits],
+            [circuit.find_bit(c).index for c in item.clbits],
+        )
+    return out
+
+
+def test_broken_couplers_are_not_used():
+    """A coupler reported with an error of 1 failed its calibration. On
+    FakeTorino that also cuts qubit 86 off from the rest."""
+    fake = pytest.importorskip("qiskit_ibm_runtime.fake_provider")
+    from qevedo.compiler.qiskit import compile
+
+    import qiskit
+
+    for snapshot in ("FakeFez", "FakeTorino", "FakeSherbrooke"):
+        backend = getattr(fake, snapshot)()
+        target = backend.target
+        for seed, qubits in enumerate((5, 12, 30)):
+            circuit = _random_circuit(qiskit, qubits, seed, measure=True)
+            out = compile(circuit, backend)
+            for item in out.data:
+                wires = tuple(out.find_bit(q).index for q in item.qubits)
+                assert target.instruction_supported(item.operation.name, wires)
+                if len(wires) == 2:
+                    assert target[item.operation.name][wires].error < 1.0
+            if qubits <= 12:
+                got, want = _distribution(_on_used_qubits(qiskit, out)), _distribution(circuit)
+                for key in set(got) | set(want):
+                    assert got.get(key, 0) == pytest.approx(want.get(key, 0), abs=1e-7)
+
+
+def test_a_machine_in_two_parts_uses_the_larger():
+    qiskit = pytest.importorskip("qiskit")
+    from qiskit.quantum_info import Operator
+
+    from qevedo.compiler import DeviceSpec
+    from qevedo.compiler.qiskit import compile
+
+    # Qubits 0-2 in a line, 3 alone, 4-8 in a line.
+    edges = [(0, 1), (1, 2), (4, 5), (5, 6), (6, 7), (7, 8)]
+    device = DeviceSpec("split", "coupling_graph", 9, edges, {"rz", "sx", "x", "cz"})
+    for seed in range(4):
+        circuit = _random_circuit(qiskit, 5, seed)
+        out = compile(circuit, device)
+        used = {out.find_bit(q).index for item in out.data for q in item.qubits}
+        assert used <= {4, 5, 6, 7, 8}
+        for item in out.data:
+            if len(item.qubits) == 2:
+                a, b = (out.find_bit(q).index for q in item.qubits)
+                assert (min(a, b), max(a, b)) in edges
+        wide = qiskit.QuantumCircuit(9)
+        wide.compose(circuit, range(5), inplace=True)
+        assert Operator.from_circuit(out).equiv(Operator(wide))
+    with pytest.raises(ValueError, match="largest connected part"):
+        compile(_random_circuit(qiskit, 6, 2), device)
 
 
 def test_from_qiskit_refuses_what_it_cannot_compile():
