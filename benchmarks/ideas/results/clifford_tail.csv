@@ -1,0 +1,17 @@
+family,qubits,qcc_cx,tail_cx,diagonalizer_cx,absorbed_cx,xors
+qft,8,68,12,0,56,0
+qft,16,262,24,0,238,0
+qaoa,8,48,0,0,48,0
+qaoa,16,96,0,0,96,0
+quantum_volume,8,72,0,0,72,0
+quantum_volume,16,369,0,0,369,0
+ghz,8,7,7,7,7,0
+ghz,16,15,15,15,15,0
+heisenberg,8,84,3,3,84,0
+heisenberg,16,180,7,7,180,0
+adder,8,40,3,2,39,0
+adder,16,92,3,2,91,0
+clifford_t,8,77,1,1,77,0
+clifford_t,16,151,8,9,151,0
+hamiltonian,8,189,3,3,189,0
+hamiltonian,16,332,17,10,325,0
