@@ -17,6 +17,9 @@ stated) and only comparable within that run.
 
 In priority order. Replace this list at the end of each run.
 
+**From the owner's 2026-12-22 session: take item 21 before the others.** It
+measured a larger gain than any item above has given, on QCC's own outputs.
+
 1. **Windowed candidates' time** (2026-12-07, 2026-12-09, 2026-12-17,
    2026-12-19). 0.4.28 left the windows out of the aligned second
    compilation unless they won the first (Quantum Volume and QFT chip rows
@@ -104,6 +107,29 @@ In priority order. Replace this list at the end of each run.
     `device_from_backend` drops the target's error rates; layout and
     routing could weigh them. Also qubits or pairs out of service that
     leave the coupling graph disconnected (not tested).
+21. **Boundary-aware compilation** (2026-12-22; `benchmarks/ideas/boundary.py`,
+    `benchmarks/ideas/results/boundary.csv`). Every qubit starts in |0> and
+    ends measured, and QCC uses neither. A Python post-pass over QCC
+    0.4.29's outputs replaced only the two-qubit blocks at the ends
+    (state preparation: 1 CX; isometry from one qubit: 2; before
+    measurement, up to a diagonal: 2) and tracked the wires a block leaves
+    in |0>. Every output checked. "Zero" keeps the state from |0...0>, the
+    contract `device.py` already checks: all to all 2082 → 1849 CXs
+    (0.888×), chip 4077 → 3785 (0.928×). With "measured" too (same
+    distribution): 0.872× and 0.924×. The QFT and the adder flatter it
+    (they start from |0...0> with no input: QFT-16 262 → 155): without
+    those two, 0.949× / 0.936× all to all and 0.963× / 0.957× on the chip;
+    Heisenberg-16 180 → 156 → 149, Quantum Volume-16 on the chip 735 → 707
+    → 701. Untried, and where the rest of the gain should be: doing it
+    inside the pipeline (blocks gathered knowing their inputs, so more of
+    them reach the ends; routing that prefers SWAPs with idle |0> qubits,
+    2 CXs each); known states beyond |0> (|+>, basis states: constant
+    propagation); the exact minimum for an isometry or an up-to-diagonal
+    block (the prototype takes Qiskit's syntheses as upper bounds);
+    permutations before measurement as relabelled classical bits. It needs
+    an option and its own check (state from |0...0>, or distributions), and
+    comparisons with other compilers must say which contract each side
+    kept: Qiskit keeps the whole unitary.
 
 ## Worked
 
@@ -327,6 +353,7 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 
 ## Considered, not tried
 
+- **Ideas from the owner's 2026-12-22 session, not measured** (the measured one is **Next** 21). (a) The Clifford tail absorbed into the measurement: a Pauli network's final Clifford before measurements only has to make the measured Paulis diagonal, and its CX part becomes XORs on the classical bits (QuCLEAR, arXiv:2408.13316, does this for observables); the chip tail (**Next** 11) would mostly vanish for measured circuits. (b) Candidates chosen by estimated fidelity, not gate count: QCC already builds many candidates per circuit; with a backend's error rates, or the Qevedo simulator's noisy stabilizer run of a Clifford copy of each candidate, the choice could follow the machine (**Next** 20). (c) Qubit reuse: a qubit measured early and reset can carry another logical qubit, so a wide, shallow-dependency circuit fits a smaller or better-connected patch. (d) Gates outside every measured qubit's light cone deleted before anything else.
 - **Incremental CZ rounds** (2026-11-17). Rerun the pipeline only where the last round changed the circuit. Likely the largest lever on CZ chip time (see **Next** 1), but phase folding and gathering reach across the whole circuit, so the region a change can affect must be bounded first; not started.
 - **External research skipped** (2026-11-17). This run went straight to Next item 1 (a measured weakness) and spent its time on the pruning data and the profile; no new paper was read.
 - **Python wrapper on Quantum Volume** (2026-11-01, 2026-11-03, 2026-11-06). Done on 2026-11-11 in another way: most of it was the garbage collector, now paused (`paused_gc`). Left: `PassManager.run`'s circuit copy (3.8 ms on QV-32), building the tuples and dataclasses (about 5 ms each way), and pyo3's own conversion (**Next** item 2).

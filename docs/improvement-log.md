@@ -8,6 +8,45 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-22 — An idea measured: boundary-aware compilation (no release)
+
+An interactive session of the owner's. No code of the compiler changed.
+
+**What.** `benchmarks/ideas/boundary.py` takes QCC 0.4.29's outputs for the
+benchmark circuits (8 and 16 qubits, `{rz, sx, x, cx}`, all to all and on
+the 19-qubit heavy-hex chip), collects their two-qubit blocks with Qiskit,
+and replaces the blocks at the ends by shorter circuits where Qiskit's
+state preparation, isometry or up-to-diagonal synthesis has fewer CXs. A
+wire counts as |0> until a gate touches it, and again after a block that
+leaves it in |0> whatever comes in on the other wire (a SWAP with an idle
+qubit).
+
+**Why.** The owner asked for new ideas. The log's gains of the last weeks
+are fractions of a percent from ever finer searches over the same
+contract: the whole unitary. No entry of `experiments.md` uses the
+circuit's ends.
+
+**Measured** (`results/boundary.csv`; every output checked against QCC's:
+same state from |0...0> for "zero", same distribution for "zero +
+measured"). All to all: 2082 → 1849 CXs with zero (0.888×), 1815 with
+both (0.872×). Chip: 4077 → 3785 (0.928×), 3766 (0.924×). By family at 16
+qubits, all to all / chip, zero + measured: QFT 262 → 147 / 353 → 235,
+Heisenberg 180 → 149 / 180 → 148, adder 92 → 78 / 133 → 118, Quantum
+Volume 369 → 345 / 735 → 701, QAOA 96 → 93 / 178 → 168, Clifford+T 151 →
+146 / 693 → 667, Hamiltonian 332 → 325 / 1006 → 995, GHZ unchanged.
+Without the QFT and the adder, whose inputs are all |0> (a real program
+would prepare an input first): 0.949× / 0.936× all to all, 0.963× / 0.957×
+on the chip.
+
+**Learned.** Qiskit's `ConsolidateBlocks` on QCC's all-to-all
+Hamiltonian-16 output needs 329 CXs where QCC has 332: three CXs are left
+in blocks as they stand. The measurement adds little on the chip in this
+prototype because few blocks are last on both wires after routing; inside
+the pipeline more would be.
+
+**Next.** Next 21 in `experiments.md`: the same inside the pipeline, as an
+option with its own check.
+
 ## 2026-12-21 — Phased X rotations: compiling for IQM's {r, cz} (0.4.29)
 
 **What.** `core/src/one_qubit.rs`: two single-qubit bases on Qiskit's

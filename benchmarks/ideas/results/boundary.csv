@@ -1,0 +1,33 @@
+target,family,qubits,qcc_cx,blocks_cx,zero_cx,zero_measured_cx
+all to all,qft,8,68,68,44,40
+all to all,qft,16,262,262,155,147
+all to all,qaoa,8,48,48,47,47
+all to all,qaoa,16,96,96,93,93
+all to all,quantum_volume,8,72,72,64,60
+all to all,quantum_volume,16,369,369,353,345
+all to all,ghz,8,7,7,7,7
+all to all,ghz,16,15,15,15,15
+all to all,heisenberg,8,84,84,72,69
+all to all,heisenberg,16,180,180,156,149
+all to all,adder,8,40,40,34,34
+all to all,adder,16,92,92,78,78
+all to all,clifford_t,8,77,77,74,74
+all to all,clifford_t,16,151,151,146,146
+all to all,hamiltonian,8,189,189,186,186
+all to all,hamiltonian,16,332,329,325,325
+chip,qft,8,80,80,52,52
+chip,qft,16,353,353,235,235
+chip,qaoa,8,86,86,82,82
+chip,qaoa,16,178,178,168,168
+chip,quantum_volume,8,111,111,104,101
+chip,quantum_volume,16,735,735,707,701
+chip,ghz,8,7,7,7,7
+chip,ghz,16,15,15,15,15
+chip,heisenberg,8,84,84,71,68
+chip,heisenberg,16,180,180,155,148
+chip,adder,8,55,55,52,52
+chip,adder,16,133,133,118,118
+chip,clifford_t,8,175,175,172,172
+chip,clifford_t,16,693,693,667,667
+chip,hamiltonian,8,186,186,185,185
+chip,hamiltonian,16,1006,1004,995,995
