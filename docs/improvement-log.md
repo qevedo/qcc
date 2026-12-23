@@ -85,7 +85,11 @@ unmeasured ones with the unitary contract too (Hamiltonian-8 189 against
 output under `python/dist/` to the sdist until the runner's disk was full
 (macOS x86_64 also lost its runner). `[tool.maturin] exclude` now leaves
 `dist/` out; the commit that adds it changes `pyproject.toml`, which
-starts the Release workflow again for the unpublished 0.4.30.
+starts the Release workflow again for the unpublished 0.4.30. That run
+(51307782532, commit 8b7a671) passed every job: 0.4.30 is on PyPI with its
+six files and the GitHub release v0.4.30. qevedo.com (215535c: methods
+entry, benchmarks paragraph and table, home highlight) was live 5 minutes
+after the push (Last-Modified 10:31:33 GMT).
 
 **Next.** Next 0 (measured circuits, exact and cheap), then Next 21:
 known inputs inside routing and gathering, exact isometry minima, basis
