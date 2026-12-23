@@ -80,6 +80,13 @@ be measured fairly; QCC compiles some measured circuits much worse than
 unmeasured ones with the unitary contract too (Hamiltonian-8 189 against
 113), now Next 0.
 
+**Release.** The first Release run of 0.4.30 (51300222105) failed in
+`sdist`: maturin 1.17.0, newer than 0.4.29's 1.16.0, added its own growing
+output under `python/dist/` to the sdist until the runner's disk was full
+(macOS x86_64 also lost its runner). `[tool.maturin] exclude` now leaves
+`dist/` out; the commit that adds it changes `pyproject.toml`, which
+starts the Release workflow again for the unpublished 0.4.30.
+
 **Next.** Next 0 (measured circuits, exact and cheap), then Next 21:
 known inputs inside routing and gathering, exact isometry minima, basis
 states beyond |0>.

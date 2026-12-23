@@ -53,6 +53,10 @@ Documentation = "https://github.com/qevedo/qcc/blob/master/docs/MULTICORE.md"
 python-source = "."
 module-name = "qevedo.compiler._core"
 features = ["pyo3/extension-module"]
+# maturin 1.17 walks the output directory while it writes the sdist into
+# it, and adds the sdist to itself until the disk is full (the first 0.4.30
+# Release run). Nothing under dist/ belongs in a package.
+exclude = [{ path = "dist/**", format = "sdist" }]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
