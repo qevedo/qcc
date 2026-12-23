@@ -23,12 +23,26 @@ class CompileOptions:
     #: the end, recorded in the result's ``output_permutation``. Without it,
     #: SWAP gates are elided only when the moved states are measured last.
     relabel_outputs: bool = False
+    #: What the result must keep of the input: ``"unitary"`` (the default),
+    #: the whole unitary up to a global phase; ``"state"``, only the state it
+    #: prepares from |0...0>; ``"counts"``, only the distribution of outcomes
+    #: of measuring every qubit from |0...0> (the final state's phases may
+    #: change). The last two let the compiler use that every qubit starts in
+    #: |0> and ends measured, which saves two-qubit gates at the circuit's
+    #: ends. They need the Rust core.
+    keep: str = "unitary"
+
+
+#: The values of ``CompileOptions.keep``.
+KEEP = ("unitary", "state", "counts")
 
 
 def compile_circuit(circuit: Circuit, options: CompileOptions | None = None) -> Circuit:
     opts = options or CompileOptions()
+    if opts.keep not in KEEP:
+        raise ValueError(f"keep must be one of {KEEP}, not {opts.keep!r}")
     device = opts.device or default_device()
-    manager = opts.pass_manager or PassManager.default(device, opts.relabel_outputs)
+    manager = opts.pass_manager or PassManager.default(device, opts.relabel_outputs, opts.keep)
     return manager.run(circuit, device)
 
 

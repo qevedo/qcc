@@ -247,6 +247,7 @@ def compile(
     target,
     *,
     relabel_outputs: bool = False,
+    keep: str = "unitary",
 ) -> QuantumCircuit:
     """Compile a Qiskit circuit for a machine with QCC: lowering to its
     gates, layout, routing and optimization.
@@ -258,6 +259,12 @@ def compile(
     With ``relabel_outputs``, a circuit for an all-to-all machine may leave
     qubits' states on other wires where that saves SWAP gates, even when
     they are not measured; the result's ``layout`` records where.
+
+    ``keep`` is what the result must keep of the input: ``"unitary"`` (the
+    default, as Qiskit's transpiler keeps); ``"state"``, the state reached
+    from |0...0>; or ``"counts"``, the distribution of outcomes from
+    |0...0>. The last two use that every qubit starts in |0> and is
+    measured at the end, and save two-qubit gates at the circuit's ends.
     """
     device = _resolve(target)
     if circuit.num_qubits > device.qubits:
@@ -273,7 +280,7 @@ def compile(
             f"of {device.name} has {part.qubits}"
         )
     compiled = compile_circuit(
-        from_qiskit(circuit), CompileOptions(device=part, relabel_outputs=relabel_outputs)
+        from_qiskit(circuit), CompileOptions(device=part, relabel_outputs=relabel_outputs, keep=keep)
     )
     gates = get_standard_gate_name_mapping()
     routed = bool(compiled.initial_layout)

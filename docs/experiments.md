@@ -17,9 +17,21 @@ stated) and only comparable within that run.
 
 In priority order. Replace this list at the end of each run.
 
-**From the owner's 2026-12-22 session: take item 21 before the others.** It
-measured a larger gain than any item above has given, on QCC's own outputs.
+**Item 0 first**: it is cheap, exact and affects every measured circuit.
 
+0. **Measured circuits compile worse than the same circuits unmeasured**
+   (found 2026-12-23 while building `keep`). With `keep="unitary"`, the
+   8-qubit benchmark Hamiltonian all to all is 189 CXs with `measure_all`
+   and 113 without; the QFT is the other way (56 measured, 68 not, from
+   SWAP elision). A measurement stops the passes that read the whole
+   circuit (Pauli networks), and `best_pipeline`'s in-place search
+   (2026-12-23) only runs when no permuting candidate is allowed.
+   `NativePipeline._without_measurements` (0.4.30) already compiles the
+   measured circuit without its final measurements and puts them back
+   where the states end, but only for `keep="counts"`; for the unitary
+   contract the same thing (with `relabel` as the caller asked, or free
+   when every moved qubit is measured) is exact. Measure on `run.py` /
+   `device.py` with `measure_all` circuits and `paired.py`.
 1. **Windowed candidates' time** (2026-12-07, 2026-12-09, 2026-12-17,
    2026-12-19). 0.4.28 left the windows out of the aligned second
    compilation unless they won the first (Quantum Volume and QFT chip rows
@@ -122,30 +134,26 @@ measured a larger gain than any item above has given, on QCC's own outputs.
     or the bridge (the used couplers' graph into the machine's, scored
     exactly), behind `compile(circuit, backend)`; then error rates
     inside placement and routing. Idle errors are not in the estimate.
-21. **Boundary-aware compilation** (2026-12-22; `benchmarks/ideas/boundary.py`,
-    `benchmarks/ideas/results/boundary.csv`). Every qubit starts in |0> and
-    ends measured, and QCC uses neither. A Python post-pass over QCC
-    0.4.29's outputs replaced only the two-qubit blocks at the ends
-    (state preparation: 1 CX; isometry from one qubit: 2; before
-    measurement, up to a diagonal: 2) and tracked the wires a block leaves
-    in |0>. Every output checked. "Zero" keeps the state from |0...0>, the
-    contract `device.py` already checks: all to all 2082 → 1849 CXs
-    (0.888×), chip 4077 → 3785 (0.928×). With "measured" too (same
-    distribution): 0.872× and 0.924×. The QFT and the adder flatter it
-    (they start from |0...0> with no input: QFT-16 262 → 155): without
-    those two, 0.949× / 0.936× all to all and 0.963× / 0.957× on the chip;
-    Heisenberg-16 180 → 156 → 149, Quantum Volume-16 on the chip 735 → 707
-    → 701. Untried, and where the rest of the gain should be: doing it
-    inside the pipeline (blocks gathered knowing their inputs, so more of
-    them reach the ends; routing that prefers SWAPs with idle |0> qubits,
-    2 CXs each); known states beyond |0> (|+>, basis states: constant
-    propagation); the exact minimum for an isometry or an up-to-diagonal
-    block (the prototype takes Qiskit's syntheses as upper bounds);
-    permutations before measurement as relabelled classical bits. It needs
-    an option and its own check (state from |0...0>, or distributions), and
-    comparisons with other compilers must say which contract each side
-    kept: Qiskit keeps the whole unitary.
-
+21. **Known ends, what is left** (0.4.30 shipped `keep="state"` and
+    `keep="counts"`, `core/src/boundary.rs`; `benchmarks/compilation/ends.py`).
+    With random product inputs: 0.972–0.975× summed CXs with `"state"`,
+    0.919–0.970× with `"counts"`; deep circuits barely move (the chip
+    Hamiltonian-16 1002 → 1001). Untried, in order of expected gain:
+    (a) inside the pipeline: blocks gathered and routing chosen knowing
+    their inputs (SWAPs with idle |0> qubits cost 2 CXs, so SABRE could
+    price them so; today only the post-pass sees it); (b) the exact
+    minimum for an isometry (some need 1 CX or none; the pass always
+    offers 2) and for a block that is both an isometry and before
+    measurement; (c) known basis states beyond |0> (after X, after a
+    measurement and a conditional reset: constant propagation), and
+    |+> (after H); (d) permutations and CX tails before measurement as
+    classical post-processing of the bits (needs output bit relabelling,
+    see Didn't work, the Clifford tail); (e) `"counts"`'s time (3.3–6.8×:
+    three compilations; a predictor of which wins); (f) the Qiskit
+    plugin cannot use it (Qiskit's stage contract is the unitary): a
+    separate Qiskit pass that runs after routing on measured circuits;
+    (g) the |0>-start knowledge inside the stabilizer-aware rewrite of
+    item 22, which is the same knowledge carried through Cliffords.
 22. **Rotations rewritten with what is known about the state** (owner's
     session, 2026-12-23; prototype `benchmarks/ideas/stabilizer_aware.py`,
     `results/stabilizer_aware.csv`). From a stabilizer start the compiler
@@ -177,6 +185,7 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 | Date | Version | Change | Effect |
 |---|---|---|---|
+| 2026-12-23 | 0.4.30 | `keep="state"` / `keep="counts"` (`CompileOptions.keep`, `qcc compile --keep`, the Qiskit bridge's `compile(..., keep=)`): `core/src/boundary.rs` rewrites the compiled circuit using that every qubit starts in \|0> (state preparation 1 CX, isometry 2 CXs, diagonals on \|0> dropped, wires left in \|0> tracked) and, for counts, ends measured (blocks up to a diagonal, 2 CXs; diagonals before measurement dropped); then the pipeline again on the same pairs. For counts, the Python side also compiles without the final measurements (in place and free to move) and keeps the cheapest | `ends.py`, random product inputs, summed CXs: all to all CX 2006 → 1952 (state) → 1844 (counts), CZ 1993 → 1937 → 1837; chip CX 4085 → 3980 → 3945, CZ 4091 → 3987 → 3969. Heisenberg-16 180 → 164 → 157; chip QV-8 111 → 100 (Qiskit 108), QV-16 735 → 701. No row with a CX more; 8 chip CX rows with up to 17 single-qubit gates more. As built (QFT and Heisenberg from \|0...0> are trivial): 0.691× / 0.651× summed all to all. Time 1.2–1.9× (state), 3.3–6.8× (counts). Default (`"unitary"`) unchanged: `check.py` identical |
 | 2026-12-23 | unreleased | All to all, circuits whose qubits may not be left permuted (not measured, no `relabel_outputs`): when a candidate that permutes them is refused and was cheaper than every one kept, `best_pipeline` searches again with `Relabel::Never` and keeps the cheaper (before, the Pauli network was found only in its permuting form and thrown away). And circuits of Pauli exponentials with more rotations than `MAX_ROTATIONS` (400) get networks a window at a time (`windowed_networks`, the chip's `windows` and widths) | Coupled-cluster singles and doubles, Jordan-Wigner, `{rz, sx, x, cx}`: 8 qubits (320 rotations) 2082 → 449 CXs (Qiskit level 3: 2141), 0.08 → 0.19 s; 12 qubits (1872 rotations) 15708 → 7137, 0.46 → 1.57 s; 10 qubits (850) 2745 (Qiskit level 3: 6510). The benchmark's 8-qubit Hamiltonian compiled in place 189 → 113. `check.py`, `small.py` (834) and `heldout.py` (10014) unchanged, and their times |
 | 2026-12-22 | unreleased | Qiskit bridge: `device_from_backend` leaves out couplers the backend reports with an error of 1 or more (failed calibration; `calibrated=False` keeps the machine as built), and `compile` uses the largest connected part of a device whose couplings no longer connect every qubit (before: `LoweringError`) | On five IBM snapshots (Fez, Torino, Marrakesh, Sherbrooke, Kingston) the 16 benchmark circuits used a broken coupler for 329, 263 and 113 gates on the first three; now none, for 1.6% more CZs on Fez (4796 → 4872) |
 | 2026-12-21 | 0.4.29 | Phased X rotations: `Basis1q::Zr` (`rz` + `r(θ, φ)`: one `r`, at most one `rz`) and `Basis1q::Rr` (`r` alone: at most two), `gates::r`, `r` known to the frontend, emitter (defined in the output), Qiskit bridge and plugin; for these bases the two-qubit dressing moves again after a Pauli moves and moves π rotations about any axis (`move_flips`, `TwoQubitSynth::with_flips`), and the Pauli network reads the circuit in `{rz, sx, x, cx}` (`lowered_to_cx`) | IQM's `{r, cz}` compiles (before: "no universal single-qubit basis"). `run.py --gates r cz`: 0.946× Qiskit's two-qubit gates, 0.545× its gates in all (pytket 0.998× / 1.592×, UCC 1.015× / 1.347×); lone CX 3 gates (was 6). All 300 `paired.py` jobs of the usual gate sets byte-identical, time 1.00–1.04× (A/A 1.00–1.01×) |
@@ -216,6 +225,15 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 Don't retry these as they were tried. Each line says why. "Retry if" says
 what new fact would justify another attempt.
+
+**Known ends (`boundary.rs`, 2026-12-23)**
+- **The rewrite alone, without the pipeline after it**: chip CX QFT-16 353 / 520 → 212 / 971 (as built) and every chip CX row with more gates in all; the rewritten blocks come from a plain synthesis without the last passes (Pauli and rotation pairs). Running `on_the_same_pairs` on the result, then the rewrite again (`POLISH_ROUNDS` 2), gave 212 / 685 and more CXs saved elsewhere (QFT-8 all to all 30 → 0, as built). Kept.
+- **Leading single-qubit runs left out of the blocks**: `collect_blocks` emits a run before a wire's first two-qubit gate as separate instructions (its `close` flushes the pending run before the block takes it), so the first version saw every wire busy and saved nothing on a 2-qubit circuit (3 CXs stayed 3). The rewrite now buffers single-qubit gates on \|0> wires (`lead`) and gives them to the next block. Retry if: n/a (fixed); see Method lessons.
+- **Counts as one greedy run**: `Counts` alone was sometimes costlier than `State` on the same input (random 4-qubit circuits; the 8-qubit QFT 2 CXs against 0), as the rounds are greedy. Both run in full (rewrite, pipeline, rewrite) and the cheaper is kept.
+- **Counts on the measured circuit only**: the 8-qubit Hamiltonian measured is 189 → 185 with counts, against 113 unmeasured as usual (see **Next** 0). Compiling the circuit without its final measurements fixed it (99, then 101 with product inputs).
+- **Trailing barriers kept** (`measure_all` puts one before the measurements): compiled without its measurements, the barrier still stood at the end and hid every end block (random 5-qubit circuit on a line, 28 CXs against 15). Barriers after which their qubits only wait for measurements are dropped there.
+- **Measurements put back through the whole output permutation**: after `ElideSwaps` the measurements already act on the moved wires; mapping them through the composed permutation measured the wrong qubits (caught by the distribution check on the QFT). They follow only this compilation's moves now.
+- **Only the minimal CX counts the closed forms give**: an isometry is always offered at 2 CXs and the end-block fit at 2; 1-CX isometries and blocks that are both are found only when the block itself already has fewer (**Next** 21b).
 
 **Phased X bases and dressing (`two_qubit.rs`, 2026-12-21)**
 - **The final Clifford absorbed into the measurement, as a pass over QCC's output** (2026-12-22, the owner's session; `benchmarks/ideas/clifford_tail.py`, `results/clifford_tail.csv`). With every qubit measured, the trailing Clifford gates C can be replaced by any Clifford that makes the Paulis C† Z_i C diagonal, and the original bits are parities of the new ones. On QCC 0.4.29's all-to-all outputs (8 and 16 qubits, CX; every distribution checked): 2082 → 2037 CXs (0.978×), of which 36 are the QFT's last CXs, a relabelling of bits (QFT-16 262 → 238); Hamiltonian-16 332 → 325, adders one CX each, nothing elsewhere. The tails are short (103 CXs of 2082 all to all, 125 of 4077 on the chip, GHZ's 22 included, which no diagonalization shortens), so the ceiling of any such pass is about 3–4%; Qiskit's stabilizer-state synthesis was the diagonalizer and beat the tail only twice. Not worth a pass of its own. What it does not measure: the Pauli network's own final Clifford (`clifford_on`, **Next** 11), which later passes merge into blocks before it reaches the output; whether that Clifford can be left out for measured circuits has to be tried inside `pauli_network.rs`.
@@ -396,6 +414,9 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 
 ## Considered, not tried
 
+- **Known ends inside routing or gathering** (2026-12-23): SABRE pricing a SWAP with an idle \|0> qubit at 2 CXs, and gathering blocks with their inputs known; not tried because the post-pass was the verifiable step and already finds those SWAPs once routed (**Next** 21a).
+- **Qiskit's own measurement passes as the counts baseline** (2026-12-23): Qiskit level 3 on the measured circuits (with `OptimizeSwapBeforeMeasure`, `RemoveDiagonalGatesBeforeMeasure`) had as many or more two-qubit gates than unmeasured on all 128 rows of `ends.py`; it has no pass that assumes the \|0> start beyond `RemoveResetInZeroState`. pytket and UCC were not run for this table (not installed; their contracts are the unitary too).
+
 - **Ideas from the owner's 2026-12-22 session, not measured** (the measured one is **Next** 21). (a) The Clifford tail absorbed into the measurement (as a pass over the output it gave 0.978×, see Didn't work; inside the network it is untried): a Pauli network's final Clifford before measurements only has to make the measured Paulis diagonal, and its CX part becomes XORs on the classical bits (QuCLEAR, arXiv:2408.13316, does this for observables); the chip tail (**Next** 11) would mostly vanish for measured circuits. (b) Candidates chosen by estimated fidelity, not gate count: QCC already builds many candidates per circuit; with a backend's error rates, or the Qevedo simulator's noisy stabilizer run of a Clifford copy of each candidate, the choice could follow the machine (**Next** 20). (c) Qubit reuse: a qubit measured early and reset can carry another logical qubit, so a wide, shallow-dependency circuit fits a smaller or better-connected patch. (d) Gates outside every measured qubit's light cone deleted before anything else.
 - **Incremental CZ rounds** (2026-11-17). Rerun the pipeline only where the last round changed the circuit. Likely the largest lever on CZ chip time (see **Next** 1), but phase folding and gathering reach across the whole circuit, so the region a change can affect must be bounded first; not started.
 - **External research skipped** (2026-11-17). This run went straight to Next item 1 (a measured weakness) and spent its time on the pruning data and the profile; no new paper was read.
@@ -456,6 +477,10 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 - **External research, 2026-12-19** (one search): Canopus (arXiv:2511.04608), PHOENIX (arXiv:2504.03529), generic multi-Pauli compilation (arXiv:2412.06909) came up again; per-phase fidelity attribution (arXiv:2605.07876) analyses routing vs synthesis losses on heavy-hex, no technique to adopt. Not tried.
 
 ## Method lessons
+
+- **Benchmark circuits are trivial from \|0...0>** (2026-12-23): the QFT of \|0...0> is a product state and the Heisenberg chain of `circuits.py` has no Neel layer, so \|0...0> is an eigenstate; with `keep="state"` both compile to no CX. Measure state-contract ideas with a seeded random single-qubit layer first (the "product" rows of `ends.py`), and report the as-built rows only beside them.
+- **`collect_blocks` does not absorb leading single-qubit runs** (2026-12-23): despite its comment, `close()` flushes a wire's pending run before the block takes it, so a block starts at its first two-qubit gate. Harmless for unitary resynthesis (the runs merge later), but any pass that reasons about a block's inputs must take those runs in itself.
+- **Editable installs and running benchmarks** (2026-12-23): Python edits do not reach a benchmark process already running (modules are imported at start); restart it after a change to `passes/native.py`.
 
 - **0.4.29 not on PyPI** (2026-12-21): Release run 50777280341 (commit 0613001) passed `check`, every test job, the sdist and the Ubuntu and Windows wheels, but both macOS wheel jobs were cancelled ("not acquired by Runner of type hosted even after multiple attempts"; macOS arm64 capacity), so publish and the GitHub release were skipped. Not rerun (reruns of the Release workflow are the owner's call); qevedo.com not updated, as it waits for PyPI. The site entries for it (benchmarks paragraph, methods entry, home highlight) are written up in the 2026-12-21 improvement-log entry's numbers; the next release ships this change.
 

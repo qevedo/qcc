@@ -27,7 +27,8 @@ checks the small ones, and fails if any uses more gates than recorded in
 circuits. When QCC improves, rerun `run.py` to record it.
 
 `plugin.py` compares Qiskit with and without QCC as its optimization stage
-(below). `heldout.py` compiles the 22 held-out random Hamiltonians (6–16
+(below). `ends.py` compiles with the circuit's ends known (`keep="state"` and
+`keep="counts"`, below). `heldout.py` compiles the 22 held-out random Hamiltonians (6–16
 qubits, seeds 100n + 7 and 100n + 8) onto the chip of `device.py` and checks
 them; the held-out totals of the chip network changes below come from it
 (0.4.17: 10068 CNOTs with CX, 9963 CZs with CZ). With `--family clifford_t`
@@ -978,3 +979,70 @@ Two-qubit gates / all gates with CX:
   local-Clifford charge (0.4.7, above) took the 8-qubit one from 349 / 713
   to 345 / 648 with CX, and from 331 / 1333 to 310 / 1119 CZs / gates with
   CZ (Qiskit 427 / 1720); no other circuit on the chip changed.
+
+## With the ends known
+
+`ends.py` compiles the 8- and 16-qubit circuits all to all and on the
+heavy-hex chip of `device.py`, for {rz, sx, x, cx} and {rz, sx, x, cz},
+with QCC as usual (`keep="unitary"`), with `keep="state"` (the output must
+reach the input's state from |0...0>) and with `keep="counts"` (the
+circuit measured with `measure_all`; the output must give the same
+distribution), and with Qiskit's level 3 (seed 1) on the circuit without
+and with the measurements (with them it runs its own measurement passes,
+`OptimizeSwapBeforeMeasure` and `RemoveDiagonalGatesBeforeMeasure`; it
+has no option that assumes the |0> start). Every output is checked by
+simulation (`results/ends.csv`; 4-vCPU Xeon VM, Qiskit 2.6.0, one
+compilation per row).
+
+Most benchmark circuits start from |0...0> with nothing to prepare, and
+some do little there: the QFT of |0...0> is a product state, and the
+Heisenberg chain leaves |0...0> as it is, so with `keep="state"` both need
+no CX. Those rows ("as built") flatter the option: 0.36× QCC's two-qubit
+gates in geometric mean all to all. The fair measure is the same circuits
+after a seeded random single-qubit gate on every qubit ("product"), which
+QCC also sees as known gates on |0>. Summed two-qubit gates, product
+inputs:
+
+| target | gates | QCC | `keep="state"` | `keep="counts"` | Qiskit | Qiskit, measured |
+|---|---|---|---|---|---|---|
+| all to all | cx | 2006 | 1952 (0.973×) | 1844 (0.919×) | 2143 | 2143 |
+| all to all | cz | 1993 | 1937 (0.972×) | 1837 (0.922×) | 2143 | 2143 |
+| chip | cx | 4085 | 3980 (0.974×) | 3945 (0.966×) | 5127 | 5153 |
+| chip | cz | 4091 | 3987 (0.975×) | 3969 (0.970×) | 5185 | 5217 |
+
+Geometric means over QCC's own rows: `keep="state"` 0.964–0.974×,
+`keep="counts"` 0.921–0.957× (all to all 0.921× with CX, chip 0.952×).
+The gains are at the ends, so they are largest on short circuits:
+Heisenberg chains 84 → 76 → 73 and 180 → 164 → 157 CXs (state, counts;
+the same on the chip), Quantum Volume 8 72 → 64 → 60 all to all and 111 →
+103 → 100 on the chip (Qiskit 108), Quantum Volume 16 on the chip 735 →
+707 → 701 (Qiskit 828); deep circuits with few ends barely move (the
+16-qubit Hamiltonian on the chip 1002 → 1001). Part of `"counts"`'s gain
+all to all is that measured qubits may end on any wire (the 8-qubit
+Hamiltonian 113 → 101, the QFT 68 → 54): QCC compiles the measured circuit
+both with its measurements and without them, letting the states move.
+
+No row gets a two-qubit gate more. A few chip rows with CX (8 of the 128
+rows of `"state"`, 6 of `"counts"`, both inputs) trade a few single-qubit
+gates for fewer CXs (the 8-qubit QFT 80 / 162 → 74 / 169,
+QAOA 16 178 / 430 → 168 / 455), as QCC's cost order does everywhere.
+Medians of one compilation: `"state"` 1.2–1.9× the time of the usual
+compilation (the rewrite, then the pipeline once more on its result),
+`"counts"` 3.3–6.8× (three compilations: with the measurements, and
+without them in place and free to move).
+
+The contracts differ, so compare rows of the same one: QCC as usual and
+Qiskit keep the whole unitary; Qiskit with measurements and
+`keep="counts"` keep the distribution. QCC's `keep="counts"` uses 0.79–0.87×
+the two-qubit gates of Qiskit on the measured circuits in geometric mean
+(product inputs; 0.874× all to all with CX, 0.804× on the chip with CX, 0.787× with CZ). Qiskit's
+measurement passes found nothing here: its measured rows have as many or
+more two-qubit gates than its unmeasured ones.
+
+The pass is `core/src/boundary.rs`. Its first measurement, a Python
+post-pass over 0.4.29's outputs (`benchmarks/ideas/boundary.py`, as-built
+circuits only), found 0.888× all to all and 0.928× on the chip for the
+state; the pass inside the core does more (repeated rounds, leading
+single-qubit runs taken into the blocks, the pipeline run again), as the
+as-built rows show (0.691× and 0.849× summed).
+

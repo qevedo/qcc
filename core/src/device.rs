@@ -134,6 +134,24 @@ pub fn compile_for_device(
     Ok(best)
 }
 
+/// `instructions`, compiled for `device` (on its physical qubits), rewritten
+/// with what is known about their ends under `keep`
+/// ([`boundary::with_known_ends`](crate::boundary::with_known_ends)), with
+/// two-qubit gates turned round where the couplers have a direction.
+pub fn with_known_ends_on(
+    instructions: Vec<Instruction>,
+    native: &[String],
+    device: &Device,
+    keep: crate::boundary::Keep,
+) -> Vec<Instruction> {
+    let out = crate::boundary::with_known_ends(instructions, native, keep);
+    if device.directed {
+        let allowed: HashSet<(usize, usize)> = device.edges.iter().copied().collect();
+        return turn_around(out, &allowed, native);
+    }
+    out
+}
+
 /// What [`compile_with`] synthesizes on the chip's own pairs besides routing
 /// (the tests compare compilations with and without each).
 struct Chip<'w> {
@@ -767,7 +785,7 @@ fn on_physical_qubits(
 /// Rewrite two-qubit gates on `(b, a)` where only `(a, b)` is allowed as
 /// single-qubit gates around the gate on `(a, b)`, found from the KAK
 /// decompositions of the gate both ways round, then merge the runs.
-fn turn_around(
+pub(crate) fn turn_around(
     instructions: Vec<Instruction>,
     allowed: &HashSet<(usize, usize)>,
     native: &[String],

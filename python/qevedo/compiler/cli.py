@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from qevedo.compiler.compiler import CompileOptions, compile_file
+from qevedo.compiler.compiler import KEEP, CompileOptions, compile_file
 from qevedo.compiler.device import DeviceSpec, default_device
 from qevedo.compiler.devices import get_device, list_devices
 from qevedo.compiler.emit.qasm import emit_qasm
@@ -49,6 +49,13 @@ def main(argv: list[str] | None = None) -> int:
         "(printed to stderr)",
     )
     compile_cmd.add_argument(
+        "--keep",
+        choices=KEEP,
+        default="unitary",
+        help="What the result must keep: the whole unitary (default), the state "
+        "reached from |0...0>, or the counts (outcome distribution) from |0...0>",
+    )
+    compile_cmd.add_argument(
         "--stats",
         action="store_true",
         help="Print gate counts and depth to stderr",
@@ -86,7 +93,10 @@ def _run_compile(args: argparse.Namespace) -> int:
         return 1
     try:
         options = CompileOptions(
-            device=device, include_paths=args.include, relabel_outputs=args.relabel_outputs
+            device=device,
+            include_paths=args.include,
+            relabel_outputs=args.relabel_outputs,
+            keep=args.keep,
         )
         compiled = compile_file(args.input, options)
     except (QasmFrontendError, LoweringError) as error:

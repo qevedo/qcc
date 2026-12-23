@@ -94,7 +94,7 @@ QCC does so for any circuit, as Qiskit does, and the result's
 that is not all-to-all, see below.
 
 ```python
-from qevedo.compiler import CompileOptions, compile_source
+from qevedo.compiler import CompileOptions, compile_source, get_device
 from qevedo.compiler.device import DeviceSpec
 
 ion_trap = DeviceSpec(name="ions", topology="all_to_all", qubits=4,
@@ -113,7 +113,7 @@ physical qubits, turning gates around on devices whose couplings have a
 direction.
 
 ```python
-from qevedo.compiler import CompileOptions, compile_source
+from qevedo.compiler import CompileOptions, compile_source, get_device
 from qevedo.compiler.device import DeviceSpec
 
 chip = DeviceSpec(name="line", topology="linear_chain", qubits=5,
@@ -179,6 +179,44 @@ Estimator. Couplers the backend reports as failed (an error of 1) are not used. 
 Machines whose only single-qubit gate is a phased X rotation, `r(θ, φ)`
 (IQM's `{r, cz}`), compile the same way since 0.4.29. Not yet: control
 flow, unbound parameters and delays (bind parameters first).
+
+## Using the circuit's ends
+
+A circuit that runs on a machine starts with every qubit in |0> and ends
+with every qubit measured, and a compiler that keeps the whole unitary
+uses neither. Since 0.4.30, `keep` says what the result must keep:
+
+```python
+from qevedo.compiler import CompileOptions, compile_source, get_device
+
+options = CompileOptions(device=get_device("ibm_fez"), keep="counts")  # or "state"
+circuit = compile_source(open("program.qasm").read(), options)
+```
+
+- `"unitary"` (the default): the whole unitary, as every compiler keeps it.
+- `"state"`: only the state reached from |0...0> (up to a global phase).
+  A two-qubit block on two qubits still in |0> only prepares a state (one
+  CX), a block with one such qubit is an isometry (two CXs), diagonal
+  gates on |0> go, and a qubit a block leaves in |0> (a SWAP with an idle
+  qubit) stays known.
+- `"counts"`: only the distribution of the measurements (of every qubit,
+  for a circuit without any), from |0...0>. Besides the above, a block
+  just before its qubits are measured may be off by a diagonal (two CXs),
+  diagonal gates there go, and measured qubits may end on any wire, the
+  measurements following them.
+
+`qcc compile --keep counts` and `qevedo.compiler.qiskit.compile(circuit,
+backend, keep="counts")` take it too; it needs the Rust core. On the
+benchmark circuits after a layer of random single-qubit gates, it saves
+2.5–2.8% of the two-qubit gates with `"state"` and 3–8% with `"counts"`
+(the 16-qubit Heisenberg chain 180 → 157 CXs, Quantum Volume 16 on the
+heavy-hex chip 735 → 701), never adds one, and takes 1.2–1.9× the time (medians)
+with `"state"` and 3–7× with `"counts"`, which compiles the circuit with
+and without its measurements
+([benchmarks/compilation](https://github.com/qevedo/qcc/tree/master/benchmarks/compilation#with-the-ends-known)).
+The result is checked against the contract it keeps, not the unitary: do
+not use it for a circuit that will be composed with others, run backwards,
+or started from another state.
 
 ## Inside Qiskit
 

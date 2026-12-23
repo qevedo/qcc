@@ -65,21 +65,71 @@ class NativePipeline(Pass):
     measured last. For a device that is not all-to-all and lists its
     couplings, the circuit is laid out and routed onto its physical qubits
     (``initial_layout`` and ``output_permutation`` say where each logical
-    qubit starts and ends).
+    qubit starts and ends). ``keep`` is what the result keeps of the input:
+    ``"unitary"``, ``"state"`` or ``"counts"`` (see ``CompileOptions.keep``
+    and the core's ``boundary.rs``).
     """
 
     name = "native_pipeline"
 
-    def __init__(self, relabel_outputs: bool = False):
+    def __init__(self, relabel_outputs: bool = False, keep: str = "unitary"):
         self.relabel_outputs = relabel_outputs
+        self.keep = keep
 
     def run(self, circuit: Circuit, device: DeviceSpec | None = None) -> Circuit:
         if _core is None:
             raise RuntimeError("the qevedo.compiler._core extension is not installed")
         with paused_gc():
-            return self._run(circuit, device)
+            out = self._run(circuit, device, self.relabel_outputs)
+            if self.keep == "counts":
+                out = _cheaper(out, self._without_measurements(circuit, device))
+            return out
 
-    def _run(self, circuit: Circuit, device: DeviceSpec | None) -> Circuit:
+    def _without_measurements(self, circuit: Circuit, device: DeviceSpec | None):
+        """With ``keep="counts"``, the circuit compiled without its final
+        measurements, which are put back on the wires where their qubits'
+        states end; None if it has none, or one is not final.
+
+        The core compiles some measured circuits worse than the same
+        circuits without measurements: a measurement stops the passes that
+        work on the whole circuit at once, such as the Pauli networks (the
+        8-qubit Hamiltonian of the benchmark: 189 CXs measured, 113 not).
+        Measuring at the end, any wire may hold any qubit's state, so the
+        states may move freely here.
+        """
+        split = _final_measurements(circuit)
+        if split is None:
+            return None
+        body, measurements = split
+        best = None
+        # Free to move, and as asked: either can end cheaper once the ends
+        # are used (the 8-qubit QFT: 2 CXs moved, none in place).
+        # The measurements act on wires, where earlier passes (SWAP
+        # elision) left the states: they follow only what this compilation
+        # moves, and the result's permutation composes both.
+        before = circuit.output_permutation
+        for relabel in dict.fromkeys((True, self.relabel_outputs)):
+            out = self._run(
+                dataclasses.replace(circuit, instructions=body, output_permutation={}),
+                device,
+                relabel,
+            )
+            moved = out.output_permutation
+            out.instructions.extend(
+                Instruction(m.name, tuple(moved.get(q, q) for q in m.qubits), m.params, m.clbits)
+                for m in measurements
+            )
+            if not out.initial_layout:
+                composed = {}
+                for q in set(before) | set(moved):
+                    wire = before.get(q, q)
+                    if moved.get(wire, wire) != q:
+                        composed[q] = moved.get(wire, wire)
+                out.output_permutation = composed
+            best = out if best is None else _cheaper(best, out)
+        return best
+
+    def _run(self, circuit: Circuit, device: DeviceSpec | None, relabel_outputs: bool) -> Circuit:
         qubits = _Numbering(circuit.qreg_sizes, Qubit)
         clbits = _Numbering(circuit.creg_sizes, Clbit)
         qubit, clbit = qubits.index, clbits.index
@@ -95,13 +145,13 @@ class NativePipeline(Pass):
         device = device or default_device()
         native = sorted(g.lower() for g in device.native_gates)
         if device.topology != "all_to_all" and device.edges:
-            return self._on_device(circuit, raw, native, device, qubits, clbits)
+            return self._on_device(circuit, raw, native, device, qubits, clbits, self.keep)
         if device.topology != "all_to_all":
             relabel = "never"
         else:
-            relabel = "always" if self.relabel_outputs else "if_measured"
+            relabel = "always" if relabel_outputs else "if_measured"
         try:
-            lowered, wires = _core.compile_relabelling(raw, native, relabel)
+            lowered, wires = _core.compile_relabelling(raw, native, relabel, self.keep)
         except ValueError as error:
             raise LoweringError(str(error)) from None
         # Compose with where earlier passes left each state: every qubit
@@ -132,12 +182,17 @@ class NativePipeline(Pass):
 
 
     @staticmethod
-    def _on_device(circuit, raw, native, device, qubits, clbits) -> Circuit:
+    def _on_device(circuit, raw, native, device, qubits, clbits, keep) -> Circuit:
         """Lay out and route on the device's coupled pairs, on its physical
         qubits: a register ``q`` of ``device.qubits``."""
         try:
             lowered, initial, final = _core.compile_for_device(
-                raw, native, device.qubits, list(device.edges), device.directed_edges
+                raw,
+                native,
+                device.qubits,
+                list(device.edges),
+                device.directed_edges,
+                keep=keep,
             )
         except ValueError as error:
             raise LoweringError(str(error)) from None
@@ -162,6 +217,51 @@ class NativePipeline(Pass):
             initial_layout={q: physical[p] for q, p in zip(logical, initial)},
             output_permutation={q: physical[p] for q, p in zip(logical, final)},
         )
+
+
+def _final_measurements(circuit: Circuit):
+    """The circuit's instructions without its measurements, and those, if it
+    has some and each comes after everything else on its qubit and bit
+    (barriers aside); None otherwise."""
+    body, measurements = [], []
+    done_qubits, done_bits = set(), set()
+    for inst in circuit.instructions:
+        name = inst.name.lower()
+        if name == "measure":
+            if inst.qubits[0] in done_qubits or inst.clbits[0] in done_bits:
+                return None
+            measurements.append(inst)
+            done_qubits.add(inst.qubits[0])
+            done_bits.add(inst.clbits[0])
+            continue
+        if name != "barrier" and (
+            done_qubits.intersection(inst.qubits) or done_bits.intersection(inst.clbits)
+        ):
+            return None
+        body.append(inst)
+    if not measurements:
+        return None
+    # Barriers after which their qubits only wait for the measurements go
+    # too: left at the end, they would keep gates from the ends.
+    later: set = set()
+    kept = []
+    for inst in reversed(body):
+        if inst.name.lower() == "barrier" and not later.intersection(inst.qubits):
+            continue
+        later.update(inst.qubits)
+        kept.append(inst)
+    return kept[::-1], measurements
+
+
+def _cheaper(a: Circuit, b: Circuit | None) -> Circuit:
+    """The cheaper of two compilations, two-qubit gates first, then all
+    gates; ``a`` on ties."""
+
+    def cost(c: Circuit):
+        gates = [i for i in c.instructions if i.name.lower() not in ("measure", "barrier")]
+        return (sum(1 for i in gates if len(i.qubits) == 2), len(gates))
+
+    return b if b is not None and cost(b) < cost(a) else a
 
 
 class _Numbering:

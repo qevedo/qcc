@@ -33,17 +33,24 @@ class PassManager:
 
     @classmethod
     def default(
-        cls, device: Optional[DeviceSpec] = None, relabel_outputs: bool = False
+        cls,
+        device: Optional[DeviceSpec] = None,
+        relabel_outputs: bool = False,
+        keep: str = "unitary",
     ) -> PassManager:
         """The default pipeline: the Rust core when it is installed, else the
         Python passes. SWAP gates are elided first; with ``relabel_outputs``,
         even when that leaves the outputs on other wires (see
-        ``Circuit.output_permutation``)."""
+        ``Circuit.output_permutation``). ``keep`` is what the result keeps of
+        the input (see ``CompileOptions.keep``); anything but ``"unitary"``
+        needs the Rust core."""
         from qevedo.compiler.passes.native import NativePipeline, available
         from qevedo.compiler.passes.permutation import ElideSwaps
 
         if available():
-            return cls([ElideSwaps(relabel_outputs), NativePipeline(relabel_outputs)])
+            return cls([ElideSwaps(relabel_outputs), NativePipeline(relabel_outputs, keep)])
+        if keep != "unitary":
+            raise RuntimeError(f"keep={keep!r} needs the compiled Rust core")
         return cls.reference(device, relabel_outputs)
 
     @classmethod

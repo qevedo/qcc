@@ -392,7 +392,7 @@ pub(crate) fn pair_gate(pair: [usize; 2], inst: &Instruction) -> Option<M4> {
     })
 }
 
-enum Item {
+pub(crate) enum Item {
     Inst(Instruction),
     Block(usize),
 }
@@ -460,7 +460,7 @@ fn plan(block: &Block, permute: bool) -> Option<Plan> {
 }
 
 /// One more than the highest qubit index of `instructions`.
-fn qubit_count(instructions: &[Instruction]) -> usize {
+pub(crate) fn qubit_count(instructions: &[Instruction]) -> usize {
     instructions
         .iter()
         .flat_map(|i| i.qubits.iter().map(|&q| q + 1))
@@ -479,7 +479,7 @@ enum Measure {
 
 /// The circuit as instructions and maximal blocks of gates on one pair of
 /// qubits (with the single-qubit gates before them), in order.
-fn collect_blocks(instructions: Vec<Instruction>) -> (Vec<Item>, Vec<Block>) {
+pub(crate) fn collect_blocks(instructions: Vec<Instruction>) -> (Vec<Item>, Vec<Block>) {
     // A block stands where its first gate was: gates that come later on other
     // qubits commute with the rest of the block.
     let mut result: Vec<Item> = Vec::new();

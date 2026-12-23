@@ -8,6 +8,82 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-23 — Compiling with the circuit's ends known (0.4.30)
+
+**What.** A new option, `keep`, says what a compilation must keep:
+`"unitary"` (the default, unchanged), `"state"` (the state from |0...0>)
+or `"counts"` (the distribution of the measurements). It is in
+`CompileOptions`, `qcc compile --keep`, `qevedo.compiler.qiskit.compile`
+and the core's `compile_relabelling` / `compile_for_device` bindings.
+`core/src/boundary.rs` (new) rewrites the compiled circuit, all to all or
+on the chip's physical qubits:
+
+- blocks whose qubits are both still |0> are state preparations (Schmidt
+  decomposition: one CX, none for a product); with one such qubit,
+  isometries (two CXs, from the up-to-diagonal synthesis of U†); diagonal
+  gates on |0> go; wires a block leaves in |0> (a SWAP with an idle qubit)
+  stay known; single-qubit runs on |0> wires are given to the next block;
+- with `"counts"`, blocks after which both qubits are measured at once are
+  synthesized up to a diagonal (two CXs; Shende, Markov and Bullock,
+  arXiv:quant-ph/0308033, with the closed form of Qiskit's former
+  `TwoQubitDecomposeUpToDiagonal`), diagonal gates before measurements
+  go, and a block with |0> inputs before measurement only prepares the
+  magnitudes of its state;
+- each replacement is checked on the gates synthesized before it is used;
+  rounds repeat while cheaper, then the pipeline runs again on the same
+  pairs and the rewrite after it (at most twice); on a directed chip the
+  gates are turned round after.
+
+For `"counts"`, `NativePipeline` also compiles the circuit without its
+final measurements (trailing barriers dropped), in place and free to move
+the states, puts the measurements back where the states end, and keeps
+the cheapest of the three.
+
+**Why.** Item 21 of Next, which the owner's 2026-12-22 session asked to
+take first: its Python prototype found 0.888× the CXs all to all and
+0.928× on the chip from the |0> start alone, more than any recent change.
+The technique is textbook (state preparation and up-to-diagonal synthesis
+of two-qubit blocks), verifiable end to end by simulation, and no other
+compiler of the benchmark offers a contract between the unitary and the
+counts (Qiskit's measurement passes remove diagonals and swaps before
+measurement only).
+
+**Measured** (`benchmarks/compilation/ends.py`, complete run, every one
+of 640 outputs checked by simulation; 4-vCPU Xeon VM, Qiskit 2.6.0). With
+a seeded random single-qubit layer before each circuit ("product"),
+summed two-qubit gates, QCC / state / counts / Qiskit / Qiskit measured:
+all to all CX 2006 / 1952 / 1844 / 2143 / 2143, CZ 1993 / 1937 / 1837 /
+2143 / 2143; chip CX 4085 / 3980 / 3945 / 5127 / 5153, CZ 4091 / 3987 /
+3969 / 5185 / 5217. Heisenberg chains 84 → 76 → 73, 180 → 164 → 157;
+Quantum Volume 8 on the chip 111 → 103 → 100 (Qiskit 108); deep circuits
+barely move (the chip Hamiltonian-16 1002 → 1001). No row has a CX more;
+8 of 128 chip CX rows have up to 17 single-qubit gates more. As built
+(the QFT and Heisenberg chain from |0...0> need no CX at all), summed
+0.691× / 0.651× all to all and 0.849× / 0.847× on the chip with CX.
+Medians of one compilation: 1.2–1.9× the usual time with `"state"`,
+3.3–6.8× with `"counts"`. `check.py` unchanged (the default path returns
+before the new code); core tests 157 (7 new), Python 310 (11 new), wasm
+builds.
+
+**Tried and dropped.** The rewrite without the pipeline after it (chip
+CX QFT-16 520 → 971 gates in all for 353 → 212 CXs); Counts as one greedy
+run (costlier than State on some inputs); counts on the measured circuit
+only (Hamiltonian-8 185 against 113 unmeasured); trailing barriers kept
+(28 CXs against 15 on a random circuit); measurements mapped through the
+whole output permutation after SWAP elision (wrong qubits, caught by the
+distribution check). See experiments.md.
+
+**Learned.** `collect_blocks` emits a wire's leading single-qubit run
+outside the first block on it; the benchmark's QFT and Heisenberg chain
+are trivial from |0...0>, so state-contract ideas need product inputs to
+be measured fairly; QCC compiles some measured circuits much worse than
+unmeasured ones with the unitary contract too (Hamiltonian-8 189 against
+113), now Next 0.
+
+**Next.** Next 0 (measured circuits, exact and cheap), then Next 21:
+known inputs inside routing and gathering, exact isometry minima, basis
+states beyond |0>.
+
 ## 2026-12-23 — Networks kept in place, and a window at a time (no release)
 
 An interactive session of the owner's, after the entry below.

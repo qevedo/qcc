@@ -426,6 +426,40 @@ two-qubit gates than Qiskit's level 3 (0.842× with CX, 0.827× with CZ), and
 Still to come: technology-specific constraints from `DeviceSpec.gate_rules`,
 and error rates in the layout.
 
+### Known ends (`keep`)
+
+Every pass above keeps the circuit's unitary. With `CompileOptions.keep`
+set to `"state"` or `"counts"` (0.4.30), the result only has to keep the
+state reached from |0...0>, or the distribution of its measurements, and
+`core/src/boundary.rs` rewrites the compiled circuit (all to all or on the
+device's physical qubits, whose idle qubits are |0> too) one block at a
+time, in order, tracking which wires are still |0>:
+
+1. A two-qubit block on two |0> wires prepares U|00>: by its Schmidt
+   decomposition, one CX or none. With one |0> wire it is an isometry,
+   which two CXs always implement: with U† = D† C for a diagonal D and a
+   two-CX C (Shende, Markov and Bullock, arXiv:quant-ph/0308033), U agrees
+   on those inputs with C† followed by a diagonal on the other wire alone.
+   The single-qubit gates on a |0> wire before its first block are taken
+   into that block. Diagonal gates on |0> wires are phases and go.
+2. With `"counts"`, a block after which both wires are measured at once
+   (perhaps after single-qubit gates, taken in) may be followed by any
+   diagonal: D·U, two CXs; diagonal gates just before measurements go, and
+   with |0> inputs too, only the magnitudes of U|00> matter.
+3. Each replacement is synthesized with the usual two-qubit synthesis and
+   checked, on the gates it produced, against what it must keep, before it
+   is used; a wire the chosen gates leave in |0> for every allowed input
+   stays known. Rounds repeat while they help, then the pipeline runs
+   again on the result on the same pairs (it brings back the last passes'
+   single-qubit savings), and the rewrite after it.
+
+With `"counts"`, the Python side also compiles the circuit without its
+final measurements, free to leave states on other wires, and puts the
+measurements back where the states end; the cheapest of the compilations
+is kept. On the benchmark with random product inputs this saves 2.5–2.8%
+of the two-qubit gates with `"state"` and 3–8% with `"counts"`
+(`benchmarks/compilation/ends.py`).
+
 ## DeviceSpec schema
 
 ```yaml

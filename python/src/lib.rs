@@ -60,14 +60,19 @@ fn compile(py: Python<'_>, instructions: Vec<Raw>, native: Vec<String>) -> PyRes
 /// [`compile`], allowed to leave qubits' states on other wires: `relabel` is
 /// "never", "if_measured" (only when every moved state is measured last) or
 /// "always". Returns (instructions, wires): qubit q's state ends on wire
-/// `wires[q]`.
+/// `wires[q]`. `keep` is what the result must keep of the input: "unitary"
+/// (the default), "state" (from |0...0>) or "counts" (the distribution of
+/// outcomes from |0...0>); see `boundary.rs`.
 #[pyfunction]
+#[pyo3(signature = (instructions, native, relabel, keep="unitary"))]
 fn compile_relabelling(
     py: Python<'_>,
     instructions: Vec<Raw>,
     native: Vec<String>,
     relabel: &str,
+    keep: &str,
 ) -> PyResult<(Vec<Raw>, Vec<usize>)> {
+    let keep = qcc::boundary::Keep::parse(keep).map_err(PyValueError::new_err)?;
     let relabel = match relabel {
         "never" => qcc::passes::Relabel::Never,
         "if_measured" => qcc::passes::Relabel::IfMeasured,
@@ -76,7 +81,11 @@ fn compile_relabelling(
     };
     let instructions = from_raw(instructions);
     let (out, wires) = py
-        .detach(move || qcc::passes::compile_relabelling(instructions, native, relabel))
+        .detach(move || {
+            let (out, wires) =
+                qcc::passes::compile_relabelling(instructions, native.clone(), relabel)?;
+            Ok::<_, String>((qcc::boundary::with_known_ends(out, &native, keep), wires))
+        })
         .map_err(PyValueError::new_err)?;
     Ok((to_raw(out), wires))
 }
@@ -85,9 +94,10 @@ fn compile_relabelling(
 /// qubits coupled by `edges` (only from the first qubit of each to the
 /// second if `directed`): optimize, lay out and route with SABRE, optimize
 /// again. Returns (instructions on physical qubits, initial layout, final
-/// layout).
+/// layout). `keep` is as for [`compile_relabelling`]; every physical qubit
+/// starts in |0>.
 #[pyfunction]
-#[pyo3(signature = (instructions, native, physical, edges, directed=false, trials=None, seed=1))]
+#[pyo3(signature = (instructions, native, physical, edges, directed=false, trials=None, seed=1, keep="unitary"))]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn compile_for_device(
     py: Python<'_>,
@@ -98,8 +108,10 @@ fn compile_for_device(
     directed: bool,
     trials: Option<usize>,
     seed: u64,
+    keep: &str,
 ) -> PyResult<(Vec<Raw>, Vec<usize>, Vec<usize>)> {
-    use qcc::device::{Device, compile_for_device, routing_options};
+    use qcc::device::{Device, compile_for_device, routing_options, with_known_ends_on};
+    let keep = qcc::boundary::Keep::parse(keep).map_err(PyValueError::new_err)?;
     let instructions = from_raw(instructions);
     let mut options = routing_options();
     options.seed = seed;
@@ -113,7 +125,9 @@ fn compile_for_device(
                 edges: &edges,
                 directed,
             };
-            compile_for_device(instructions, native, &device, &options)
+            let mut out = compile_for_device(instructions, native.clone(), &device, &options)?;
+            out.instructions = with_known_ends_on(out.instructions, &native, &device, keep);
+            Ok::<_, String>(out)
         })
         .map_err(PyValueError::new_err)?;
     Ok((
