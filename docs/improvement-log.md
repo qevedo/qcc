@@ -8,6 +8,72 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-23 — Networks kept in place, and a window at a time (no release)
+
+An interactive session of the owner's, after the entry below.
+
+**Why.** The stabilizer prototype showed QCC's all-to-all output for a
+coupled-cluster ansatz with 2.7 times the CXs of its own output for a
+line of qubits (2082 against 784 at 8 qubits). A circuit for a line is a
+circuit for all pairs, so the all-to-all path was missing something.
+
+**Found.** Two things, by printing the candidates at the point of choice.
+
+1. The whole circuit's Pauli network was there, with 437 CXs, but it left
+   the qubits permuted, and the circuit was not measured and
+   `relabel_outputs` was off, so `best_pipeline` refused it and kept the
+   direct compilation. The search is only run without permuting when
+   *no* candidate is allowed; the direct one always is.
+2. Above 400 rotations (`MAX_ROTATIONS`) no network is tried all to all.
+   On a chip the windows of `windowed_on_chip` still are, which is why
+   the line won at 12 qubits too (1872 rotations).
+
+**Changed** (`core/src/passes.rs`).
+
+1. `best_pipeline`: if a refused candidate was cheaper than the best one
+   kept, search again with `Relabel::Never` and keep the cheaper of the
+   two (the kept one on ties). Costs a second search only then.
+2. `windowed_networks`: for circuits of Pauli exponentials over the
+   rotation limit (`pauli_network::of_exponentials` and not
+   `dense_in_cx`), the circuit lowered to CX is cut by
+   `device::windows` at each of the chip's widths (32, 48, 64, 96
+   two-qubit gates), each window replaced by its network when that has
+   fewer CXs, and the result goes through the pipeline as one more
+   candidate, judged as the whole network is (`paying_network`).
+
+**Tried and dropped.** Windows below the limit too: on the benchmark's
+Hamiltonians they won nothing and took the compile time from 9 / 21 / 42
+ms to 17 / 37 / 75 ms (8, 16, 32 qubits); on the 320-rotation ansatz the
+whole network (449) beats the best windows (771). A line or a complete
+coupling graph as an extra all-to-all candidate: the complete graph gave
+2118, no better than direct.
+
+**Measured** (`{rz, sx, x, cx}`, all to all, not measured; circuits of
+`python/tests/test_exponentials.py` and `benchmarks/ideas/stabilizer_aware.py`):
+
+| Circuit | Rotations | Before | After | Qiskit level 3 |
+|---|---|---|---|---|
+| Coupled cluster, 8 qubits | 320 | 2082 CXs, 0.08 s | 449, 0.19 s | 2141 |
+| Coupled cluster, 10 qubits | 850 | not measured | 2745 | 6510 |
+| Coupled cluster, 12 qubits | 1872 | 15708, 0.46 s | 7137, 1.57 s | not measured |
+| Benchmark Hamiltonian, 8 qubits, in place | 32 | 189 | 113 | |
+
+One seed of Qiskit (0) and circuits of our own: not a comparison to
+publish. `benchmarks/compilation/check.py` passes with the same counts
+and times, `small.py` gives 834 and `heldout.py` 10014 as before.
+
+**Checked.** 150 core tests and 301 Python tests pass (6 new: the two
+circuits above equal to their inputs on three random states and no
+costlier than recorded; relabelled results no costlier than in-place
+ones). Three mutations (the second search switched off, the windows
+switched off, the window's comparison reversed) each fail a test.
+`cargo fmt`, `clippy -D warnings` and the WebAssembly build pass.
+
+**Next.** The same two gaps on the chip's logical candidates
+(`with_and_without_network` always allows relabelling, so only the
+second applies there); the order of excitations (**Next** 22); a
+standard chemistry suite instead of our own ansatz before any claim.
+
 ## 2026-12-23 — An idea measured: rotations rewritten with what is known about the state (no release)
 
 An interactive session of the owner's. No code of the compiler changed.

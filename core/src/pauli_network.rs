@@ -89,6 +89,15 @@ pub fn dense_in_cx(instructions: &[Instruction]) -> bool {
     rotations > 0 && rotations <= MAX_ROTATIONS && two_qubit >= CX_PER_ROTATION * rotations
 }
 
+/// Whether `instructions` spend at least [`CX_PER_ROTATION`] two-qubit
+/// gates per non-Clifford Z rotation, however many rotations they have:
+/// [`dense_in_cx`] without its limit, for callers that synthesize a window
+/// at a time.
+pub fn of_exponentials(instructions: &[Instruction]) -> bool {
+    let (rotations, two_qubit) = rotations_and_two_qubit_gates(instructions);
+    rotations > 0 && two_qubit >= CX_PER_ROTATION * rotations
+}
+
 /// How many qubits `instructions` act on.
 fn qubits_used(instructions: &[Instruction]) -> usize {
     let mut used: Vec<usize> = instructions

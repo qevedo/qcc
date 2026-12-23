@@ -630,7 +630,7 @@ fn windowed_on_chip(
 
 /// `circuit` cut before every `width`-th two-qubit gate after the first
 /// (each window has `width` two-qubit gates, the last one up to `width`).
-fn windows(circuit: &[Instruction], width: usize) -> Vec<&[Instruction]> {
+pub(crate) fn windows(circuit: &[Instruction], width: usize) -> Vec<&[Instruction]> {
     let mut windows = Vec::new();
     let (mut start, mut two_qubit) = (0, 0);
     for (i, inst) in circuit.iter().enumerate() {

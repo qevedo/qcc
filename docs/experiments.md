@@ -167,12 +167,9 @@ measured a larger gain than any item above has given, on QCC's own outputs.
     the choice of P·S belongs inside the network's own scoring
     (`tree_cost`). The knowledge runs out fast (one generator is left by
     the end): the order of the excitations, free in a Trotterized
-    ansatz, decides how long it lasts, and is untried. **Seen on the
-    way:** for coupled cluster QCC's all-to-all output has more CXs
-    than its chip output (2082 against 779 at 8 qubits, 15708 against
-    8906 at 12; the random Hamiltonian at 8, 189 against 170), though a
-    chip circuit is a valid all-to-all one. The all-to-all path is not
-    taking the Pauli network's result there; look at this first.
+    ansatz, decides how long it lasts, and is untried. (The all-to-all
+    weakness this run came across is fixed: see **Worked**, 2026-12-23.)
+    Measure again on top of that fix: its CX columns were taken before.
 
 ## Worked
 
@@ -180,6 +177,7 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 | Date | Version | Change | Effect |
 |---|---|---|---|
+| 2026-12-23 | unreleased | All to all, circuits whose qubits may not be left permuted (not measured, no `relabel_outputs`): when a candidate that permutes them is refused and was cheaper than every one kept, `best_pipeline` searches again with `Relabel::Never` and keeps the cheaper (before, the Pauli network was found only in its permuting form and thrown away). And circuits of Pauli exponentials with more rotations than `MAX_ROTATIONS` (400) get networks a window at a time (`windowed_networks`, the chip's `windows` and widths) | Coupled-cluster singles and doubles, Jordan-Wigner, `{rz, sx, x, cx}`: 8 qubits (320 rotations) 2082 → 449 CXs (Qiskit level 3: 2141), 0.08 → 0.19 s; 12 qubits (1872 rotations) 15708 → 7137, 0.46 → 1.57 s; 10 qubits (850) 2745 (Qiskit level 3: 6510). The benchmark's 8-qubit Hamiltonian compiled in place 189 → 113. `check.py`, `small.py` (834) and `heldout.py` (10014) unchanged, and their times |
 | 2026-12-22 | unreleased | Qiskit bridge: `device_from_backend` leaves out couplers the backend reports with an error of 1 or more (failed calibration; `calibrated=False` keeps the machine as built), and `compile` uses the largest connected part of a device whose couplings no longer connect every qubit (before: `LoweringError`) | On five IBM snapshots (Fez, Torino, Marrakesh, Sherbrooke, Kingston) the 16 benchmark circuits used a broken coupler for 329, 263 and 113 gates on the first three; now none, for 1.6% more CZs on Fez (4796 → 4872) |
 | 2026-12-21 | 0.4.29 | Phased X rotations: `Basis1q::Zr` (`rz` + `r(θ, φ)`: one `r`, at most one `rz`) and `Basis1q::Rr` (`r` alone: at most two), `gates::r`, `r` known to the frontend, emitter (defined in the output), Qiskit bridge and plugin; for these bases the two-qubit dressing moves again after a Pauli moves and moves π rotations about any axis (`move_flips`, `TwoQubitSynth::with_flips`), and the Pauli network reads the circuit in `{rz, sx, x, cx}` (`lowered_to_cx`) | IQM's `{r, cz}` compiles (before: "no universal single-qubit basis"). `run.py --gates r cz`: 0.946× Qiskit's two-qubit gates, 0.545× its gates in all (pytket 0.998× / 1.592×, UCC 1.015× / 1.347×); lone CX 3 gates (was 6). All 300 `paired.py` jobs of the usual gate sets byte-identical, time 1.00–1.04× (A/A 1.00–1.01×) |
 | 2026-12-19 | not released | Real machines: `devices.py` (catalogue of IBM, IonQ and Quantinuum machines by name, layouts of any size) and `qiskit.py` (`compile(circuit, backend)` with QCC's own layout and routing, a Qiskit circuit back with its `TranspileLayout`). Python only | No compilation changes. 51 new tests: unitaries through the reported layout, observables, exact classical distributions, targets' own gate checks; `heavy_hex(8, 16)` equals IBM's 156-qubit Heron couplings |

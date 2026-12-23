@@ -1101,19 +1101,101 @@ pub(crate) fn best_pipeline(
         beside_network(instructions, native, lowered, permute, last, cache);
     let mut candidates = candidates?;
     candidates.extend(paying_network(networks, &candidates));
+    if new_pairs {
+        let windowed = windowed_networks(instructions, native, permute, last, cache);
+        candidates.extend(paying_network(windowed, &candidates));
+    }
     let allowed = |(out, wires): &(Vec<Instruction>, Vec<usize>)| {
         let moved = wires.iter().enumerate().any(|(q, &w)| q != w);
         !moved || relabel == Relabel::Always || measured_out(out, wires)
     };
+    // A candidate that moved qubits it may not move is out; but if it was
+    // cheaper than every one that stays, the same search without moving
+    // qubits may be cheaper too (a coupled-cluster ansatz of 320 rotations
+    // on 8 qubits, not measured: 2082 CXs compiled directly, 437 as a
+    // network that leaves its qubits permuted, 452 as one that does not).
+    let cheapest_refused = candidates
+        .iter()
+        .filter(|candidate| !allowed(candidate))
+        .map(|(out, _)| cost(out))
+        .min();
     // The first of the cheapest: the direct compilation on ties.
-    match candidates
+    let best = candidates
         .into_iter()
         .filter(allowed)
-        .min_by_key(|(out, _)| cost(out))
-    {
-        Some(best) => Ok(best),
-        None => best_pipeline(instructions, native, Relabel::Never, new_pairs, last, cache),
+        .min_by_key(|(out, _)| cost(out));
+    let in_place = || best_pipeline(instructions, native, Relabel::Never, new_pairs, last, cache);
+    match (best, cheapest_refused) {
+        (Some(best), Some(refused)) if refused < cost(&best.0) => {
+            let again = in_place()?;
+            Ok(if cost(&again.0) < cost(&best.0) {
+                again
+            } else {
+                best
+            })
+        }
+        (Some(best), _) => Ok(best),
+        (None, _) => in_place(),
     }
+}
+
+/// A circuit of Pauli exponentials with more rotations than a network of
+/// the whole is tried on ([`of_exponentials`] and not [`dense_in_cx`]), cut
+/// into windows of a few dozen two-qubit gates
+/// ([`windows`](crate::device::windows)), each window synthesized again as
+/// a Pauli network where that needs fewer CXs than the window has, and the
+/// whole then through the [`pipeline`]: one candidate for each of the
+/// chip's window widths that changed a window, in their order.
+///
+/// Such circuits were compiled directly, all to all, and only there: a
+/// coupled-cluster ansatz of 1872 rotations on 12 qubits (double and single
+/// excitations under the Jordan-Wigner mapping) kept 15708 CXs, while the
+/// same circuit compiled for a line of 12 qubits, where the windows of
+/// `windowed_on_chip` run, needed 10054. With these windows it needs 7137.
+/// A window holds a few excitations, which share most of their CXs.
+///
+/// Not below the limit: there the whole circuit's network is tried, and on
+/// the benchmark's Hamiltonians (64 to 128 rotations) the windows won
+/// nothing and cost 1.6 to 1.9 times the compile time; on the 320 rotations
+/// of the same ansatz on 8 qubits the whole network needs 449 CXs and the
+/// best windows 771.
+///
+/// [`of_exponentials`]: crate::pauli_network::of_exponentials
+/// [`dense_in_cx`]: crate::pauli_network::dense_in_cx
+fn windowed_networks(
+    instructions: &[Instruction],
+    native: &[String],
+    permute: bool,
+    last: Last,
+    cache: &SynthesisCache,
+) -> Vec<Candidate> {
+    let lowered = lowered_to_cx(instructions, native).filter(|l| {
+        crate::pauli_network::of_exponentials(l) && !crate::pauli_network::dense_in_cx(l)
+    });
+    let Some(lowered) = lowered else {
+        return Vec::new();
+    };
+    let widths = crate::device::WINDOW_WIDTHS;
+    crate::parallel::map_ordered(widths.len(), |w| {
+        let mut out = Vec::with_capacity(lowered.len());
+        let mut changed = false;
+        for window in crate::device::windows(&lowered, widths[w]) {
+            match crate::pauli_network::synthesize(window, false) {
+                Some((network, _)) if cost(&network).0 < cost(window).0 => {
+                    out.extend(network);
+                    changed = true;
+                }
+                _ => out.extend_from_slice(window),
+            }
+        }
+        if !changed {
+            return None;
+        }
+        pipeline(&out, native, permute, last, cache).ok()
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// For [`compile_for_device`](crate::device::compile_for_device), which
