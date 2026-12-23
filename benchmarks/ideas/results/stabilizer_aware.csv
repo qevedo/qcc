@@ -1,0 +1,9 @@
+family,qubits,rotations,dropped,known_at_end,weight,weight_aware,all_cx,all_cx_aware,chip_cx,chip_cx_aware
+random_hamiltonian,8,32,0,0,129,121,189,175,170,181
+random_hamiltonian,16,64,0,0,263,253,335,333,980,874
+coupled_cluster,8,320,0,1,1696,1408,2082,452,779,810
+coupled_cluster,12,1872,0,1,12504,9932,15708,12135,8906,7627
+heisenberg,8,84,4,1,168,160,84,80,84,80
+heisenberg,16,180,8,1,360,344,180,172,180,172
+qaoa,8,32,0,1,48,48,32,32,44,44
+qaoa,16,64,0,1,96,96,64,64,64,64

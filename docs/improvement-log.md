@@ -8,6 +8,43 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-23 — An idea measured: rotations rewritten with what is known about the state (no release)
+
+An interactive session of the owner's. No code of the compiler changed.
+
+**What.** `benchmarks/ideas/stabilizer_aware.py` follows the Pauli
+operators that stabilize the state through a list of rotations: at the
+start the stabilizers of the preparation (Z on every qubit, with signs),
+after each rotation about P the ones that commute with P (all of them,
+carried through, when the angle is a multiple of pi/2). A rotation about
+a known operator is a global phase; any other may be multiplied by known
+operators that commute with it, and the script takes the product of
+lowest weight (every subset tried).
+
+**Measured** (`results/stabilizer_aware.csv`; every rewritten list
+prepares the same state as the original, and QCC's all-to-all output of
+it too):
+
+| Rotations | Qubits | Pauli weight | CX all to all | CX chip |
+|---|---|---|---|---|
+| Coupled cluster, Hartree-Fock | 8 | 1696 → 1408 | 2082 → 452 | 779 → 810 |
+| | 12 | 12504 → 9932 | 15708 → 12135 | 8906 → 7627 |
+| Random Hamiltonian | 8 | 129 → 121 | 189 → 175 | 170 → 181 |
+| | 16 | 263 → 253 | 335 → 333 | 980 → 874 |
+| Heisenberg, Neel state | 8 | 168 → 160 | 84 → 80 | 84 → 80 |
+| | 16 | 360 → 344 | 180 → 172 | 180 → 172 |
+| QAOA ring | 8, 16 | unchanged | unchanged | unchanged |
+
+**Read with care.** The weight column is the idea; the CX columns are
+the idea through QCC's heuristics, and two of them got worse on the
+chip, where the lowest weight is not the lowest cost. The jump from 2082
+to 452 is mostly QCC doing better on the second list, not the rewrite:
+its all-to-all output for the first list has 2.7 times the CXs of its
+own chip output (779), which should never happen. That is a finding
+about the all-to-all path, logged in **Next** 22 with the idea.
+
+**Next.** **Next** 22 in `experiments.md`.
+
 ## 2026-12-22 — Broken couplers left out, and what better qubits would give (no release)
 
 An interactive session of the owner's. The Qiskit bridge changed; the core

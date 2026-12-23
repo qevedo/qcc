@@ -146,6 +146,34 @@ measured a larger gain than any item above has given, on QCC's own outputs.
     comparisons with other compilers must say which contract each side
     kept: Qiskit keeps the whole unitary.
 
+22. **Rotations rewritten with what is known about the state** (owner's
+    session, 2026-12-23; prototype `benchmarks/ideas/stabilizer_aware.py`,
+    `results/stabilizer_aware.csv`). From a stabilizer start the compiler
+    knows Paulis S with S|psi> = |psi>: a rotation about +-S is a phase
+    and is dropped, any other rotation about P may use P·S of lowest
+    weight (S commuting with P), and the S that commute with P are still
+    known after it. A table of strings; no simulation. On lists of
+    rotations (every rewritten list checked to prepare the same state):
+    coupled-cluster singles and doubles on the Hartree-Fock state
+    (Jordan-Wigner) lose 17% of their Pauli weight at 8 qubits (1696 →
+    1408) and 21% at 12 (12504 → 9932); the Heisenberg chain from the
+    Neel state drops its first ZZ rotations (84 → 80 CXs, 180 → 172);
+    the benchmark's random Hamiltonian 4-6% of its weight; QAOA nothing.
+    Compiled with QCC, summed: 18674 → 13443 CXs all to all (0.720×),
+    11207 → 9852 on the chip (0.879×), but these sums mix the idea with
+    QCC's own choices: coupled cluster at 8 qubits goes 2082 → 452 all
+    to all and 779 → 810 on the chip, the random Hamiltonian at 8 goes
+    170 → 181 on the chip. Lowest weight is the wrong cost on a chip;
+    the choice of P·S belongs inside the network's own scoring
+    (`tree_cost`). The knowledge runs out fast (one generator is left by
+    the end): the order of the excitations, free in a Trotterized
+    ansatz, decides how long it lasts, and is untried. **Seen on the
+    way:** for coupled cluster QCC's all-to-all output has more CXs
+    than its chip output (2082 against 779 at 8 qubits, 15708 against
+    8906 at 12; the random Hamiltonian at 8, 189 against 170), though a
+    chip circuit is a valid all-to-all one. The all-to-all path is not
+    taking the Pauli network's result there; look at this first.
+
 ## Worked
 
 Newest first. Details are in `improvement-log.md` under the same date.
