@@ -75,6 +75,12 @@ common kind of input went unseen; `measured.py` covers it now. `ir::cost`
 counts measurements as gates. A device test must use every qubit in the
 body, or it tests the fallback.
 
+**Release.** 0.4.31 (c993e73): the Release run 51767445702 passed every
+job (macOS aarch64 waited a few minutes for a runner); PyPI has 0.4.31
+with six files, and the GitHub release is v0.4.31. qevedo.com (e9a71d1:
+methods entry, benchmarks paragraph and table, home highlight) was live
+within 4 minutes of the push (Last-Modified 10:16:28 GMT).
+
 **Next.** Next 0: a place in the layout for qubits that are only measured,
 the plugin's two worse rows, measured jobs in `paired.py`, the same split
 between mid-circuit measurements.
