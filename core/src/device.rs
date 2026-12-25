@@ -20,6 +20,7 @@ use crate::pauli_network::{
     TreeCosts, dense_in_cx, merge_rotations, non_clifford_rotations, placement, promising_on_chip,
     synthesize_on,
 };
+use crate::permutation::final_measurements;
 use crate::phase_folding::phase_folding;
 use crate::routing::{CouplingGraph, SabreOptions, layout_and_route_and_first, route, route_ahead};
 use crate::two_qubit::kak;
@@ -75,6 +76,13 @@ pub struct DeviceCircuit {
 }
 
 /// Compile `instructions` for `device` and its `native` gates.
+///
+/// A circuit with final measurements is compiled without them, and each is
+/// put back on the physical qubit where its qubit's state ends
+/// ([`final_measurements`]): measured, the chip's 8-qubit Hamiltonian of
+/// the benchmark kept 273 CXs, against 186 without its measurements. A
+/// qubit that is only measured, after every qubit the body uses, has no
+/// place in the body's layout: such a circuit is compiled whole.
 pub fn compile_for_device(
     instructions: Vec<Instruction>,
     native: impl IntoIterator<Item = String>,
@@ -82,6 +90,35 @@ pub fn compile_for_device(
     options: &SabreOptions,
 ) -> Result<DeviceCircuit, String> {
     let native: Vec<String> = native.into_iter().collect();
+    if let Some((body, measurements)) = final_measurements(&instructions) {
+        let width = |instructions: &[Instruction]| {
+            instructions
+                .iter()
+                .flat_map(|i| i.qubits.iter().map(|&q| q + 1))
+                .max()
+                .unwrap_or(0)
+        };
+        if width(&measurements) <= width(&body) {
+            let mut out = compile_whole_for_device(body, &native, device, options)?;
+            let final_layout = &out.final_layout;
+            out.instructions
+                .extend(measurements.iter().map(|m| m.relabel(final_layout)));
+            return Ok(out);
+        }
+    }
+    compile_whole_for_device(instructions, &native, device, options)
+}
+
+/// [`compile_for_device`] of the whole circuit, measurements and all: the
+/// compilation before measurements were split off (see
+/// [`compile_relabelling_whole`](crate::passes::compile_relabelling_whole)).
+pub fn compile_whole_for_device(
+    instructions: Vec<Instruction>,
+    native: &[String],
+    device: &Device,
+    options: &SabreOptions,
+) -> Result<DeviceCircuit, String> {
+    let native = native.to_vec();
     let compile = |cache: &SynthesisCache, chip: &Chip| {
         compile_with(&instructions, &native, device, options, chip, cache)
     };
@@ -1251,6 +1288,48 @@ mod tests {
     fn directed_devices_get_gates_their_way_round() {
         check(true, &["rz", "sx", "x", "cx"]);
         check(true, &["rz", "sx", "x", "ecr"]);
+    }
+
+    #[test]
+    fn measurements_are_put_back_where_the_states_end() {
+        // A line of five qubits, and a circuit of Pauli exponentials measured
+        // at the end: compiled as the unmeasured circuit is, the measurements
+        // on the physical qubits that hold the states.
+        let edges = [(0, 1), (1, 2), (2, 3), (3, 4)];
+        let device = Device {
+            qubits: 5,
+            edges: &edges,
+            directed: false,
+        };
+        let native: Vec<String> = ["rz", "sx", "x", "cx"].map(String::from).to_vec();
+        let mut rng = Rng::new(37);
+        let n = 4;
+        for _ in 0..4 {
+            // Every qubit in the body, so that the layout places each.
+            let mut circuit: Vec<Instruction> =
+                (0..n).map(|q| Instruction::gate("h", [q], [])).collect();
+            circuit.extend(crate::testing::pauli_exponentials(&mut rng, n, 5));
+            let mut measured = circuit.clone();
+            measured.extend((0..n).map(|q| Instruction {
+                name: "measure".into(),
+                qubits: [q].into(),
+                params: [].into(),
+                clbits: vec![n - 1 - q],
+            }));
+            let options = SabreOptions::default();
+            let plain = compile_for_device(circuit, native.clone(), &device, &options).unwrap();
+            let out = compile_for_device(measured, native.clone(), &device, &options).unwrap();
+            let (gates, reads): (Vec<_>, Vec<_>) = out
+                .instructions
+                .iter()
+                .cloned()
+                .partition(|i| i.name != "measure");
+            assert_eq!(gates, plain.instructions);
+            assert_eq!(out.final_layout, plain.final_layout);
+            for (q, m) in reads.iter().enumerate() {
+                assert_eq!((m.qubits[0], m.clbits[0]), (out.final_layout[q], n - 1 - q));
+            }
+        }
     }
 
     #[test]

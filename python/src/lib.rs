@@ -62,15 +62,17 @@ fn compile(py: Python<'_>, instructions: Vec<Raw>, native: Vec<String>) -> PyRes
 /// "always". Returns (instructions, wires): qubit q's state ends on wire
 /// `wires[q]`. `keep` is what the result must keep of the input: "unitary"
 /// (the default), "state" (from |0...0>) or "counts" (the distribution of
-/// outcomes from |0...0>); see `boundary.rs`.
+/// outcomes from |0...0>); see `boundary.rs`. With `whole`, final
+/// measurements are compiled along with the rest rather than apart.
 #[pyfunction]
-#[pyo3(signature = (instructions, native, relabel, keep="unitary"))]
+#[pyo3(signature = (instructions, native, relabel, keep="unitary", whole=false))]
 fn compile_relabelling(
     py: Python<'_>,
     instructions: Vec<Raw>,
     native: Vec<String>,
     relabel: &str,
     keep: &str,
+    whole: bool,
 ) -> PyResult<(Vec<Raw>, Vec<usize>)> {
     let keep = qcc::boundary::Keep::parse(keep).map_err(PyValueError::new_err)?;
     let relabel = match relabel {
@@ -82,8 +84,11 @@ fn compile_relabelling(
     let instructions = from_raw(instructions);
     let (out, wires) = py
         .detach(move || {
-            let (out, wires) =
-                qcc::passes::compile_relabelling(instructions, native.clone(), relabel)?;
+            let (out, wires) = if whole {
+                qcc::passes::compile_relabelling_whole(instructions, &native, relabel)?
+            } else {
+                qcc::passes::compile_relabelling(instructions, native.clone(), relabel)?
+            };
             Ok::<_, String>((qcc::boundary::with_known_ends(out, &native, keep), wires))
         })
         .map_err(PyValueError::new_err)?;
@@ -94,10 +99,10 @@ fn compile_relabelling(
 /// qubits coupled by `edges` (only from the first qubit of each to the
 /// second if `directed`): optimize, lay out and route with SABRE, optimize
 /// again. Returns (instructions on physical qubits, initial layout, final
-/// layout). `keep` is as for [`compile_relabelling`]; every physical qubit
-/// starts in |0>.
+/// layout). `keep` and `whole` are as for [`compile_relabelling`]; every
+/// physical qubit starts in |0>.
 #[pyfunction]
-#[pyo3(signature = (instructions, native, physical, edges, directed=false, trials=None, seed=1, keep="unitary"))]
+#[pyo3(signature = (instructions, native, physical, edges, directed=false, trials=None, seed=1, keep="unitary", whole=false))]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn compile_for_device(
     py: Python<'_>,
@@ -109,8 +114,11 @@ fn compile_for_device(
     trials: Option<usize>,
     seed: u64,
     keep: &str,
+    whole: bool,
 ) -> PyResult<(Vec<Raw>, Vec<usize>, Vec<usize>)> {
-    use qcc::device::{Device, compile_for_device, routing_options, with_known_ends_on};
+    use qcc::device::{
+        Device, compile_for_device, compile_whole_for_device, routing_options, with_known_ends_on,
+    };
     let keep = qcc::boundary::Keep::parse(keep).map_err(PyValueError::new_err)?;
     let instructions = from_raw(instructions);
     let mut options = routing_options();
@@ -125,7 +133,11 @@ fn compile_for_device(
                 edges: &edges,
                 directed,
             };
-            let mut out = compile_for_device(instructions, native.clone(), &device, &options)?;
+            let mut out = if whole {
+                compile_whole_for_device(instructions, &native, &device, &options)?
+            } else {
+                compile_for_device(instructions, native.clone(), &device, &options)?
+            };
             out.instructions = with_known_ends_on(out.instructions, &native, &device, keep);
             Ok::<_, String>(out)
         })

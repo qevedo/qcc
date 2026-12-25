@@ -80,22 +80,30 @@ class NativePipeline(Pass):
         if _core is None:
             raise RuntimeError("the qevedo.compiler._core extension is not installed")
         with paused_gc():
-            out = self._run(circuit, device, self.relabel_outputs)
-            if self.keep == "counts":
-                out = _cheaper(out, self._without_measurements(circuit, device))
-            return out
+            if self.keep != "counts":
+                return self._run(circuit, device, self.relabel_outputs)
+            # The core compiles a circuit's final measurements apart from the
+            # rest (``final_measurements`` in ``permutation.rs``). With
+            # "counts", the rewrite of the measured ends sometimes finds
+            # more from the circuit compiled with them (chip CX Clifford+T
+            # 8 with a product input: 173 CXs, against 187 apart) and from
+            # the body compiled without them and without the counts rewrite
+            # (chip CX QFT 8 as built: 11 against 24 apart): the candidates
+            # of 0.4.30, which no row of ``ends.py`` loses to. Adding the one
+            # apart changed one row by a gate for 1.8× the time.
+            out = self._run(circuit, device, self.relabel_outputs, whole=True)
+            return _cheaper(out, self._without_measurements(circuit, device))
 
     def _without_measurements(self, circuit: Circuit, device: DeviceSpec | None):
         """With ``keep="counts"``, the circuit compiled without its final
         measurements, which are put back on the wires where their qubits'
         states end; None if it has none, or one is not final.
 
-        The core compiles some measured circuits worse than the same
-        circuits without measurements: a measurement stops the passes that
-        work on the whole circuit at once, such as the Pauli networks (the
-        8-qubit Hamiltonian of the benchmark: 189 CXs measured, 113 not).
-        Measuring at the end, any wire may hold any qubit's state, so the
-        states may move freely here.
+        Compiled with its measurements (``whole``), a circuit misses the
+        passes that work on the whole circuit at once, such as the Pauli
+        networks (the 8-qubit Hamiltonian of the benchmark: 189 CXs
+        measured, 113 not). Measuring at the end, any wire may hold any
+        qubit's state, so the states may move freely here.
         """
         split = _final_measurements(circuit)
         if split is None:
@@ -129,7 +137,13 @@ class NativePipeline(Pass):
             best = out if best is None else _cheaper(best, out)
         return best
 
-    def _run(self, circuit: Circuit, device: DeviceSpec | None, relabel_outputs: bool) -> Circuit:
+    def _run(
+        self,
+        circuit: Circuit,
+        device: DeviceSpec | None,
+        relabel_outputs: bool,
+        whole: bool = False,
+    ) -> Circuit:
         qubits = _Numbering(circuit.qreg_sizes, Qubit)
         clbits = _Numbering(circuit.creg_sizes, Clbit)
         qubit, clbit = qubits.index, clbits.index
@@ -145,13 +159,13 @@ class NativePipeline(Pass):
         device = device or default_device()
         native = sorted(g.lower() for g in device.native_gates)
         if device.topology != "all_to_all" and device.edges:
-            return self._on_device(circuit, raw, native, device, qubits, clbits, self.keep)
+            return self._on_device(circuit, raw, native, device, qubits, clbits, self.keep, whole)
         if device.topology != "all_to_all":
             relabel = "never"
         else:
             relabel = "always" if relabel_outputs else "if_measured"
         try:
-            lowered, wires = _core.compile_relabelling(raw, native, relabel, self.keep)
+            lowered, wires = _core.compile_relabelling(raw, native, relabel, self.keep, whole)
         except ValueError as error:
             raise LoweringError(str(error)) from None
         # Compose with where earlier passes left each state: every qubit
@@ -182,7 +196,7 @@ class NativePipeline(Pass):
 
 
     @staticmethod
-    def _on_device(circuit, raw, native, device, qubits, clbits, keep) -> Circuit:
+    def _on_device(circuit, raw, native, device, qubits, clbits, keep, whole=False) -> Circuit:
         """Lay out and route on the device's coupled pairs, on its physical
         qubits: a register ``q`` of ``device.qubits``."""
         try:
@@ -193,6 +207,7 @@ class NativePipeline(Pass):
                 list(device.edges),
                 device.directed_edges,
                 keep=keep,
+                whole=whole,
             )
         except ValueError as error:
             raise LoweringError(str(error)) from None

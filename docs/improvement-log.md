@@ -8,6 +8,77 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-25 — Measured circuits compiled as well as unmeasured ones (0.4.31)
+
+**What.** A circuit's final measurements (each after everything else on
+its qubit and on its bit, barriers aside) are now compiled apart from the
+rest. `core/src/permutation.rs` gains `final_measurements`, which splits
+them off (with the barriers after which their qubits only wait for them),
+and `measured_where_they_end`, which puts each back on the wire where its
+qubit's state ends. `compile_relabelling` (all to all) compiles the body
+and, with `IfMeasured`, lets its states move freely when every moved one
+is measured; otherwise it compiles the body in place and the whole circuit
+as before and keeps the cheaper. `compile_for_device` puts each measurement
+on the physical qubit of its qubit's final layout (a circuit with a qubit
+that is only measured, after every qubit the body uses, is compiled whole
+as before), and the plugin's `compile` puts them back where they were.
+`keep="counts"` keeps the three candidates of 0.4.30: the bindings take
+`whole=True` for the circuit compiled with its measurements.
+
+**Why.** Next 0 of experiments.md, found on 2026-12-23: a measurement
+stops the passes that read the whole circuit at once (a measured circuit
+is no circuit of Pauli exponentials to the network), so the measured
+8-qubit Hamiltonian kept 189 CXs all to all against 101 unmeasured. Every
+circuit that runs on a machine is measured, and none of the benchmark
+scripts measured its circuits, so this was invisible in every table. The
+fix is exact (measurements that end their qubits commute with nothing
+after them, and follow the states) and cheap.
+
+**Measured.** `benchmarks/compilation/measured.py` (new): the 8- and
+16-qubit circuits of circuits.py with `measure_all`, default contract,
+all to all and on the 19-qubit chip, CX and CZ, with the build before
+(0.4.30) and after, on the same machine (4-vCPU Xeon VM, Qiskit 2.6.0);
+every output checked by simulation (bit distributions through the
+output's own measurements). Summed two-qubit / all gates, measured,
+before → after: all to all CX 2089 / 6916 → 1922 / 6759 (unmeasured 2006
+in place), CZ 2070 / 9858 → 1915 / 9255; chip CX 4190 / 10057 → 4077 /
+9882, CZ 4253 / 18089 → 4097 / 17594, the same as the unmeasured circuits
+row for row. Against Qiskit level 3 on the measured circuits, geometric
+mean of two-qubit gates: all to all CX 0.958× → 0.909×, chip CX 0.868× →
+0.840×, CZ 0.952× → 0.907× and 0.862× → 0.825×. Largest rows: the
+Hamiltonians (8 qubits all to all 189 → 101, chip 273 → 186; CZ 174 → 101,
+253 → 181) and the chip CZ adders (57 → 52, 139 → 119). No QCC row gains
+a two-qubit gate; 8 rows gain single-qubit gates (4 with fewer two-qubit
+gates, up to 64 more at chip CZ Clifford+T-16 691 / 2621 → 679 / 2685; 4
+with as many, 3 to 17 more). As Qiskit's optimization stage on the chip:
+CX 5090 → 5090, CZ 4793 → 4757; two rows gained CZs (QFT-8 93 → 98,
+Clifford+T-8 233 → 240), six lost some (adder-16 168 → 149). Single-run
+medians of QCC on the chip, measured: CX 0.103 → 0.123 s, CZ 0.194 →
+0.252 s (the body now gets its networks, which take time). Unmeasured
+circuits are unchanged: `check.py` passes, and `paired.py` (old
+and new wheels, 3 interleaved repetitions) finds all 300 jobs with the
+same outputs, at 0.966–1.045× the time per group (geometric means; the
+plugin CX group 0.73 → 0.74 s summed). `ends.py`: the 128
+counts rows of the final build are identical to the recorded ones, and a
+full run of the change showed no other row changed. Core tests 162 (5
+new), Python 312 (2 new, both failing on 0.4.30), wasm builds.
+
+**Tried and dropped.** `keep="counts"` with the core's split in place of
+the measured candidate: 3 of 128 counts rows gained two-qubit gates (chip
+CX Clifford+T-8, product input, 173 → 187). The split plus the whole
+circuit without the Python candidates: 9 rows worse (chip CX QFT-8 as
+built 11 → 24). All four candidates: one gate better on one row for 1.8×
+the time. See experiments.md.
+
+**Learned.** The benchmark measured nothing, so a 1.9× gap on the most
+common kind of input went unseen; `measured.py` covers it now. `ir::cost`
+counts measurements as gates. A device test must use every qubit in the
+body, or it tests the fallback.
+
+**Next.** Next 0: a place in the layout for qubits that are only measured,
+the plugin's two worse rows, measured jobs in `paired.py`, the same split
+between mid-circuit measurements.
+
 ## 2026-12-23 — Compiling with the circuit's ends known (0.4.30)
 
 **What.** A new option, `keep`, says what a compilation must keep:

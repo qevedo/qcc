@@ -11,7 +11,7 @@ use crate::linalg::{M2, M4, kron};
 use crate::lower::{Lowering, SynthesisCache};
 use crate::one_qubit::{Basis1q, count_1q, remainder, synthesize_1q};
 use crate::pauli_pairs::{insert_pauli_pairs, insert_rotation_pairs};
-use crate::permutation::measured_out;
+use crate::permutation::{final_measurements, measured_out, measured_where_they_end};
 use crate::phase_folding::phase_folding;
 use crate::symmetric_blocks::{shift_through_blocks, shift_through_symmetric_blocks};
 use crate::two_qubit::{Objective, cx_count};
@@ -734,11 +734,28 @@ pub fn run_passes(
 /// also done with aligned three-CX syntheses, and kept if cheaper
 /// ([`beside_aligned`]). For CZ-like devices the result is optimized once
 /// more from its gates in another order ([`read_again_late`]).
+///
+/// A circuit with final measurements is compiled without them, and they are
+/// put back where they were ([`final_measurements`]).
 pub fn compile(
     instructions: Vec<Instruction>,
     native: impl IntoIterator<Item = String>,
 ) -> Result<Vec<Instruction>, String> {
     let native: Vec<String> = native.into_iter().collect();
+    if let Some((body, measurements)) = final_measurements(&instructions) {
+        let mut out = compile_whole(body, &native)?;
+        out.extend(measurements);
+        return Ok(out);
+    }
+    compile_whole(instructions, &native)
+}
+
+/// [`compile`] of the whole circuit, measurements and all.
+fn compile_whole(
+    instructions: Vec<Instruction>,
+    native: &[String],
+) -> Result<Vec<Instruction>, String> {
+    let native = native.to_vec();
     let with = |cache: &SynthesisCache| {
         let out = on_the_same_pairs(&instructions, &native, cache)?;
         if !settles(&native) {
@@ -1053,12 +1070,55 @@ pub enum Relabel {
 /// then optimized again until it stops shrinking ([`until_fixed_point`]);
 /// those rounds move no state to another wire. For devices other than CX,
 /// the whole is also done with aligned syntheses ([`beside_aligned`]).
+///
+/// A circuit with final measurements is compiled without them, and they are
+/// put back on the wires where their qubits' states end
+/// ([`final_measurements`]): with `IfMeasured`, the states may then move
+/// freely if every one that moves is measured; else the body is compiled in
+/// place, next to the whole circuit as before, and the cheaper kept.
 pub fn compile_relabelling(
     instructions: Vec<Instruction>,
     native: impl IntoIterator<Item = String>,
     relabel: Relabel,
 ) -> Result<(Vec<Instruction>, Vec<usize>), String> {
     let native: Vec<String> = native.into_iter().collect();
+    let Some((body, measurements)) = final_measurements(&instructions) else {
+        return compile_relabelling_whole(instructions, &native, relabel);
+    };
+    let apart = |relabel: Relabel| {
+        let (out, wires) = compile_relabelling_whole(body.clone(), &native, relabel)?;
+        Ok::<_, String>(measured_where_they_end(out, wires, &measurements))
+    };
+    match relabel {
+        Relabel::Never | Relabel::Always => apart(relabel),
+        Relabel::IfMeasured => {
+            let free = apart(Relabel::Always)?;
+            if measured_out(&free.0, &free.1) {
+                return Ok(free);
+            }
+            // A state that is not measured moved: the measured ones alone
+            // may not, as the whole circuit's compilation allows.
+            let in_place = apart(Relabel::Never)?;
+            let whole = compile_relabelling_whole(instructions, &native, relabel)?;
+            Ok(if cost(&whole.0) < cost(&in_place.0) {
+                whole
+            } else {
+                in_place
+            })
+        }
+    }
+}
+
+/// [`compile_relabelling`] of the whole circuit, measurements and all: the
+/// compilation before measurements were split off. With `keep="counts"`
+/// the Python pipeline also tries it, as the rewrite of the measured ends
+/// sometimes finds more from it (see `NativePipeline`).
+pub fn compile_relabelling_whole(
+    instructions: Vec<Instruction>,
+    native: &[String],
+    relabel: Relabel,
+) -> Result<(Vec<Instruction>, Vec<usize>), String> {
+    let native = native.to_vec();
     let with = |cache: &SynthesisCache| {
         let (out, wires) = best_pipeline(
             &instructions,
@@ -2079,6 +2139,103 @@ mod tests {
         let (unmeasured, wires) =
             compile_relabelling(circuit, native, Relabel::IfMeasured).unwrap();
         assert_eq!((cost(&unmeasured).0, wires), (2, vec![0, 1]));
+    }
+
+    /// `circuit` with qubit `q` measured into bit `bits[q]` at the end, for
+    /// the qubits `bits` lists.
+    fn measured(mut circuit: Vec<Instruction>, bits: &[(usize, usize)]) -> Vec<Instruction> {
+        circuit.extend(bits.iter().map(|&(q, c)| Instruction {
+            name: "measure".into(),
+            qubits: [q].into(),
+            params: [].into(),
+            clbits: vec![c],
+        }));
+        circuit
+    }
+
+    /// The gates of `out` and, for each measurement, (wire, bit).
+    fn gates_and_reads(out: &[Instruction]) -> (Vec<Instruction>, Vec<(usize, usize)>) {
+        let (reads, gates): (Vec<_>, Vec<_>) =
+            out.iter().cloned().partition(|i| i.name == "measure");
+        let mut reads: Vec<_> = reads.iter().map(|m| (m.qubits[0], m.clbits[0])).collect();
+        reads.sort_by_key(|&(_, c)| c);
+        (gates, reads)
+    }
+
+    #[test]
+    fn measured_circuits_compile_as_well_as_unmeasured_ones() {
+        // Measured, a circuit of Pauli exponentials is no circuit of Pauli
+        // exponentials to the network: it is compiled without its final
+        // measurements, which then read the wires where the states end.
+        let mut rng = Rng::new(29);
+        let native = natives(&["rz", "sx", "x", "cx"]);
+        let n = 5;
+        let mut fewer = 0;
+        for _ in 0..8 {
+            let circuit = pauli_exponentials(&mut rng, n, 6);
+            // Bits in another order than the qubits, so that a measurement
+            // put on the wrong wire would show.
+            let bits: Vec<(usize, usize)> = (0..n).map(|q| (q, (q + 2) % n)).collect();
+            let (free, _) =
+                compile_relabelling(circuit.clone(), native.clone(), Relabel::Always).unwrap();
+            let whole = measured(circuit.clone(), &bits);
+            let (old, _) =
+                compile_relabelling_whole(whole.clone(), &native, Relabel::IfMeasured).unwrap();
+            for relabel in [Relabel::Always, Relabel::IfMeasured] {
+                let (out, wires) =
+                    compile_relabelling(whole.clone(), native.clone(), relabel).unwrap();
+                assert!(measured_out(&out, &wires));
+                let (gates, reads) = gates_and_reads(&out);
+                assert_eq!(cost(&gates), cost(&free));
+                // Qubit q's state, on wire wires[q], goes to q's bit.
+                let mut expected: Vec<_> = bits.iter().map(|&(q, c)| (wires[q], c)).collect();
+                expected.sort_by_key(|&(_, c)| c);
+                assert_eq!(reads, expected);
+                assert!(dense_equal_up_to_phase(
+                    &circuit_unitary(&restored(gates, wires), n),
+                    &circuit_unitary(&circuit, n),
+                    1e-7
+                ));
+            }
+            fewer += usize::from(cost(&free).0 < cost(&old).0);
+        }
+        assert!(
+            fewer >= 4,
+            "fewer two-qubit gates than before {fewer} times in 8"
+        );
+    }
+
+    #[test]
+    fn partly_measured_circuits_move_only_measured_states() {
+        let mut rng = Rng::new(31);
+        let native = natives(&["rz", "sx", "x", "cx"]);
+        let n = 4;
+        for _ in 0..8 {
+            let circuit = pauli_exponentials(&mut rng, n, 5);
+            let bits = [(0, 0), (2, 1)];
+            let whole = measured(circuit.clone(), &bits);
+            let (out, wires) =
+                compile_relabelling(whole.clone(), native.clone(), Relabel::IfMeasured).unwrap();
+            assert!(measured_out(&out, &wires));
+            let (old, _) = compile_relabelling_whole(whole, &native, Relabel::IfMeasured).unwrap();
+            assert!(cost(&out) <= cost(&old));
+            let (gates, reads) = gates_and_reads(&out);
+            assert_eq!(reads, vec![(wires[0], 0), (wires[2], 1)]);
+            assert!(dense_equal_up_to_phase(
+                &circuit_unitary(&restored(gates, wires), n),
+                &circuit_unitary(&circuit, n),
+                1e-7
+            ));
+            // In place, the measurements stay where they were.
+            let kept = compile(measured(circuit.clone(), &bits), native.clone()).unwrap();
+            let (gates, reads) = gates_and_reads(&kept);
+            assert_eq!(reads, vec![(0, 0), (2, 1)]);
+            assert!(dense_equal_up_to_phase(
+                &circuit_unitary(&gates, n),
+                &circuit_unitary(&circuit, n),
+                1e-7
+            ));
+        }
     }
 
     #[test]

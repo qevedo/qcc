@@ -93,6 +93,20 @@ possible (`as_late_as_possible`), with aligned syntheses, and kept only if
 cheaper (`read_again_late` in `core/src/passes.rs`): on the heavy-hex chip
 the 16-qubit QFT with CZ went 1421 → 1340 gates.
 
+A circuit's final measurements (each after everything else on its qubit
+and its bit, barriers aside) are compiled apart from the rest
+(`final_measurements` in `core/src/permutation.rs`, used by
+`compile_relabelling`, `compile_for_device` and the plugin's `compile`):
+a measurement stops the passes that read the whole circuit at once, such
+as the Pauli networks, so the measured 8-qubit Hamiltonian of the
+benchmark kept 189 CXs all to all against 101 without its measurements.
+The rest is compiled as an unmeasured circuit, free to leave every measured
+state on another wire, and each measurement is put back on the wire (on a
+chip, the physical qubit) where its qubit's state ends. With
+`keep="counts"`, `NativePipeline` also compiles the circuit whole, as
+0.4.30 did, since the rewrite of the measured ends sometimes finds more
+from it (`benchmarks/compilation/measured.py`).
+
 1. **ElideSwaps** (`passes/permutation.py`; `core/src/permutation.rs`):
    removes SWAP gates by relabelling the qubits of everything after them, as
    Qiskit's `ElidePermutations` does. That leaves qubits' states on other

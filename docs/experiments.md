@@ -17,21 +17,20 @@ stated) and only comparable within that run.
 
 In priority order. Replace this list at the end of each run.
 
-**Item 0 first**: it is cheap, exact and affects every measured circuit.
-
-0. **Measured circuits compile worse than the same circuits unmeasured**
-   (found 2026-12-23 while building `keep`). With `keep="unitary"`, the
-   8-qubit benchmark Hamiltonian all to all is 189 CXs with `measure_all`
-   and 113 without; the QFT is the other way (56 measured, 68 not, from
-   SWAP elision). A measurement stops the passes that read the whole
-   circuit (Pauli networks), and `best_pipeline`'s in-place search
-   (2026-12-23) only runs when no permuting candidate is allowed.
-   `NativePipeline._without_measurements` (0.4.30) already compiles the
-   measured circuit without its final measurements and puts them back
-   where the states end, but only for `keep="counts"`; for the unitary
-   contract the same thing (with `relabel` as the caller asked, or free
-   when every moved qubit is measured) is exact. Measure on `run.py` /
-   `device.py` with `measure_all` circuits and `paired.py`.
+0. **Measured circuits, what is left** (2026-12-25; the split shipped,
+   see **Worked**; `benchmarks/compilation/measured.py`). (a) On a chip, a
+   qubit that is only measured, numbered after every qubit the body uses,
+   makes the circuit compile whole as before (`compile_for_device`: the
+   body's layout has no place for it); give it a place instead. (b) As
+   Qiskit's optimization stage, two of 32 measured chip rows gained CZs
+   (QFT 8 93 → 98, Clifford+T 8 233 → 240) and six lost some: keeping the
+   cheaper of the circuit compiled whole and apart would cost the stage
+   twice its time; untried. (c) `paired.py` has no measured jobs, so the
+   split's time on measured circuits is known only from single runs
+   (`measured.py`, chip median 0.103 → 0.123 s with CX: the body now
+   finds the networks, which take time); add measured jobs. (d) Mid-circuit
+   measurements still stop the networks: the same split per segment
+   between measurements is untried.
 1. **Windowed candidates' time** (2026-12-07, 2026-12-09, 2026-12-17,
    2026-12-19). 0.4.28 left the windows out of the aligned second
    compilation unless they won the first (Quantum Volume and QFT chip rows
@@ -149,7 +148,8 @@ In priority order. Replace this list at the end of each run.
     |+> (after H); (d) permutations and CX tails before measurement as
     classical post-processing of the bits (needs output bit relabelling,
     see Didn't work, the Clifford tail); (e) `"counts"`'s time (3.3–6.8×:
-    three compilations; a predictor of which wins); (f) the Qiskit
+    three compilations; a predictor of which wins; 2026-12-25: two or four
+    candidates instead lost rows or time, see Didn't work); (f) the Qiskit
     plugin cannot use it (Qiskit's stage contract is the unitary): a
     separate Qiskit pass that runs after routing on measured circuits;
     (g) the |0>-start knowledge inside the stabilizer-aware rewrite of
@@ -185,6 +185,7 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 | Date | Version | Change | Effect |
 |---|---|---|---|
+| 2026-12-25 | 0.4.31 | Final measurements compiled apart: `final_measurements` / `measured_where_they_end` (`core/src/permutation.rs`) split off measurements that end their qubits and bits (and the barriers just before them); `compile_relabelling`, `compile_for_device` and the plugin's `compile` compile the rest and put each measurement back on the wire or physical qubit where its state ends (with `IfMeasured`, states move freely when every moved one is measured; else the body in place next to the whole circuit, cheaper kept). `keep="counts"` keeps 0.4.30's three candidates (core flag `whole`) | `measured.py` (every benchmark circuit with `measure_all`, 128 rows, all checked): summed CXs measured, before → after: all to all CX 2089 → 1922 (unmeasured 2006), CZ 2070 → 1915; chip CX 4190 → 4077, CZ 4253 → 4097 (= unmeasured, every row). Hamiltonian-8 all to all 189 → 101, chip 273 → 186. No QCC row gains a two-qubit gate; 8 gain single-qubit gates (up to 64, 4 of them with fewer 2q). As Qiskit's stage on the chip: CZ 4793 → 4757, CX 5090 → 5090, 2 rows worse (CZ QFT-8 93 → 98, Clifford+T-8 233 → 240). Unmeasured benchmarks unchanged (`check.py`, `paired.py`: 300 jobs, the same outputs, 0.966–1.045× the time per group) |
 | 2026-12-23 | 0.4.30 | `keep="state"` / `keep="counts"` (`CompileOptions.keep`, `qcc compile --keep`, the Qiskit bridge's `compile(..., keep=)`): `core/src/boundary.rs` rewrites the compiled circuit using that every qubit starts in \|0> (state preparation 1 CX, isometry 2 CXs, diagonals on \|0> dropped, wires left in \|0> tracked) and, for counts, ends measured (blocks up to a diagonal, 2 CXs; diagonals before measurement dropped); then the pipeline again on the same pairs. For counts, the Python side also compiles without the final measurements (in place and free to move) and keeps the cheapest | `ends.py`, random product inputs, summed CXs: all to all CX 2006 → 1952 (state) → 1844 (counts), CZ 1993 → 1937 → 1837; chip CX 4085 → 3980 → 3945, CZ 4091 → 3987 → 3969. Heisenberg-16 180 → 164 → 157; chip QV-8 111 → 100 (Qiskit 108), QV-16 735 → 701. No row with a CX more; 8 chip CX rows with up to 17 single-qubit gates more. As built (QFT and Heisenberg from \|0...0> are trivial): 0.691× / 0.651× summed all to all. Time 1.2–1.9× (state), 3.3–6.8× (counts). Default (`"unitary"`) unchanged: `check.py` identical |
 | 2026-12-23 | unreleased | All to all, circuits whose qubits may not be left permuted (not measured, no `relabel_outputs`): when a candidate that permutes them is refused and was cheaper than every one kept, `best_pipeline` searches again with `Relabel::Never` and keeps the cheaper (before, the Pauli network was found only in its permuting form and thrown away). And circuits of Pauli exponentials with more rotations than `MAX_ROTATIONS` (400) get networks a window at a time (`windowed_networks`, the chip's `windows` and widths) | Coupled-cluster singles and doubles, Jordan-Wigner, `{rz, sx, x, cx}`: 8 qubits (320 rotations) 2082 → 449 CXs (Qiskit level 3: 2141), 0.08 → 0.19 s; 12 qubits (1872 rotations) 15708 → 7137, 0.46 → 1.57 s; 10 qubits (850) 2745 (Qiskit level 3: 6510). The benchmark's 8-qubit Hamiltonian compiled in place 189 → 113. `check.py`, `small.py` (834) and `heldout.py` (10014) unchanged, and their times |
 | 2026-12-22 | unreleased | Qiskit bridge: `device_from_backend` leaves out couplers the backend reports with an error of 1 or more (failed calibration; `calibrated=False` keeps the machine as built), and `compile` uses the largest connected part of a device whose couplings no longer connect every qubit (before: `LoweringError`) | On five IBM snapshots (Fez, Torino, Marrakesh, Sherbrooke, Kingston) the 16 benchmark circuits used a broken coupler for 329, 263 and 113 gates on the first three; now none, for 1.6% more CZs on Fez (4796 → 4872) |
@@ -225,6 +226,13 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 Don't retry these as they were tried. Each line says why. "Retry if" says
 what new fact would justify another attempt.
+
+**Measurements compiled apart (`permutation.rs`, `native.py`, 2026-12-25)**
+- **`keep="counts"` with the core's split alone** (the first full `ends.py` run of the change: the measured candidate compiled apart, then the two Python candidates without measurements): 12 of 640 rows changed, 3 with more two-qubit gates (as built chip CZ adder-8 46 → 51, product chip CX Clifford+T-8 173 → 187, chip CZ QAOA-16 163 → 164); the counts rewrite of the measured ends sometimes found more from the circuit compiled whole. Retry if the rewrite stops depending on the input's form.
+- **Counts as the split plus the whole circuit, without the Python candidates** (two compilations instead of three): 9 rows worse, mostly the chip QFT (as built CX QFT-8 11 → 24 CXs, CZ QFT-16 268 → 270), where the body compiled without the counts rewrite and then measured had won. Retry if the counts rewrite on the body never loses to the body unrewritten.
+- **Counts with all four candidates** (split, whole, the two Python ones): one row better by one single-qubit gate (as built all to all CZ QAOA-16 83 / 373 → 83 / 372) for 1.8× the median time of the counts rows (0.183 → 0.329 s, single runs). Kept the three of 0.4.30 instead (identical outputs on all 128 counts rows).
+- **A first test compared `cost` of circuits with and without measurements**: `ir::cost` counts a measurement as a gate, so a measured result looked 5 gates costlier than the same gates unmeasured. Compare the gates alone.
+- **A device test on random Pauli exponentials whose body did not touch every qubit**: `compile_for_device` then compiles the circuit whole (no place in the body's layout for a qubit only measured), and the test saw the old output. The test now starts with an `h` on every qubit (Next 0a).
 
 **Known ends (`boundary.rs`, 2026-12-23)**
 - **The rewrite alone, without the pipeline after it**: chip CX QFT-16 353 / 520 → 212 / 971 (as built) and every chip CX row with more gates in all; the rewritten blocks come from a plain synthesis without the last passes (Pauli and rotation pairs). Running `on_the_same_pairs` on the result, then the rewrite again (`POLISH_ROUNDS` 2), gave 212 / 685 and more CXs saved elsewhere (QFT-8 all to all 30 → 0, as built). Kept.
@@ -414,6 +422,10 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 
 ## Considered, not tried
 
+- **External research skipped** (2026-12-25). This run took Next 0 (a measured, exact weakness affecting every circuit that runs on a machine); no new paper was read.
+- **The plugin compiling measured circuits both whole and apart** (2026-12-25): would remove the two worse plugin rows of `measured.py` (CZ QFT-8 98 against 93, Clifford+T-8 240 against 233) at twice the stage's time on every measured circuit, for a net that already favours the split (CZ 4793 → 4757 summed); not tried (Next 0b).
+- **The split only where the circuit is of Pauli exponentials** (2026-12-25): the Hamiltonians gain most, but the chip adders and Clifford+T gain too (CZ adder-16 139 → 119), and the split never cost a two-qubit gate on QCC's own rows; not pursued.
+
 - **Known ends inside routing or gathering** (2026-12-23): SABRE pricing a SWAP with an idle \|0> qubit at 2 CXs, and gathering blocks with their inputs known; not tried because the post-pass was the verifiable step and already finds those SWAPs once routed (**Next** 21a).
 - **Qiskit's own measurement passes as the counts baseline** (2026-12-23): Qiskit level 3 on the measured circuits (with `OptimizeSwapBeforeMeasure`, `RemoveDiagonalGatesBeforeMeasure`) had as many or more two-qubit gates than unmeasured on all 128 rows of `ends.py`; it has no pass that assumes the \|0> start beyond `RemoveResetInZeroState`. pytket and UCC were not run for this table (not installed; their contracts are the unitary too).
 
@@ -477,6 +489,9 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 - **External research, 2026-12-19** (one search): Canopus (arXiv:2511.04608), PHOENIX (arXiv:2504.03529), generic multi-Pauli compilation (arXiv:2412.06909) came up again; per-phase fidelity attribution (arXiv:2605.07876) analyses routing vs synthesis losses on heavy-hex, no technique to adopt. Not tried.
 
 ## Method lessons
+
+- **Old build's tests from another directory** (2026-12-25): pytest run from `python/` imports the source tree (with the editable build's `_core`) before any installed wheel; to check that a new test fails on the old build, copy the test file elsewhere and run it with the old environment's interpreter there (the new measured test failed on 0.4.30, both targets).
+- **Measured circuits are not in the benchmark** (2026-12-25): `run.py`, `device.py`, `plugin.py`, `check.py` and `paired.py` compile unmeasured circuits, which hid a 1.9× CX gap on measured Hamiltonians for weeks. `measured.py` now covers them; rerun it for any change near measurements, and `ends.py` for any change that touches the counts path.
 
 - **maturin 1.17 sdist fills the disk** (2026-12-23): the first 0.4.30 Release run (51300222105) failed in `sdist` after 28 minutes, "No space left on device" adding `python/dist/.tmp...` to the sdist: maturin 1.17.0 (the action takes the newest allowed by `maturin>=1.15,<2`; 0.4.29 had 1.16.0) walks the output directory of `maturin sdist --out dist` inside a git checkout and adds the growing archive to itself (reproduced locally: 3.3 GB in 60 s in a clone, not in a `git archive` copy, which has no `.git`). Fixed with `exclude = [{ path = "dist/**", format = "sdist" }]` in `[tool.maturin]`; the sdist then has the same 107 files as before plus `python/.gitignore`, and a wheel builds from it. To check a packaging change, run `maturin sdist --out dist` in a fresh `git clone`, under `timeout`.
 

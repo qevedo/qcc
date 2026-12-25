@@ -109,3 +109,52 @@ def test_measured_and_relabelled_results_are_no_worse(seed):
     moved = compile(circuit, device, relabel_outputs=True)
     assert moved.count_ops()["cx"] <= in_place.count_ops()["cx"]
     assert Operator.from_circuit(moved).equiv(Operator(circuit.decompose(reps=3)))
+
+
+def _bits_distribution(qc):
+    """The distribution of ``qc``'s classical bits, every measurement final:
+    the state's probabilities read through the measurements' qubit-to-bit
+    map."""
+    from qiskit.quantum_info import Statevector
+
+    unmeasured = QuantumCircuit(qc.num_qubits)
+    reads = {}
+    for item in qc.data:
+        qubits = [qc.find_bit(q).index for q in item.qubits]
+        if item.operation.name == "measure":
+            reads[qubits[0]] = qc.find_bit(item.clbits[0]).index
+        elif item.operation.name != "barrier":
+            unmeasured.append(item.operation, qubits)
+    probabilities = np.abs(Statevector(unmeasured).data) ** 2
+    out = np.zeros(2**qc.num_clbits)
+    for index, p in enumerate(probabilities):
+        out[sum(1 << c for q, c in reads.items() if index >> q & 1)] += p
+    return out
+
+
+@pytest.mark.parametrize("target", ["all to all", "line"])
+def test_measured_circuits_get_the_networks_of_unmeasured_ones(target):
+    # Measured, a circuit of Pauli exponentials is no circuit of Pauli
+    # exponentials to the network: the core compiles it without its final
+    # measurements and puts them back where the states end. The benchmark's
+    # 8-qubit Hamiltonian kept 189 CXs measured against 101 unmeasured
+    # before (2026-12-25).
+    circuit, _ = coupled_cluster(6, 1, doubles=4)
+    circuit = circuit.decompose(reps=3)
+    measured = circuit.copy()
+    measured.measure_all()
+    # Bits in reverse order, so that a measurement on the wrong wire shows.
+    reversed_bits = QuantumCircuit(6, 6)
+    reversed_bits.compose(circuit, inplace=True)
+    reversed_bits.barrier()
+    reversed_bits.measure(range(6), range(5, -1, -1))
+    if target == "all to all":
+        device = devices.all_to_all(6, BASIS)
+    else:
+        device = devices.line(7, BASIS)
+    plain = compile(circuit, device).count_ops()["cx"]
+    for qc in (measured, reversed_bits):
+        for relabel in (False, True):
+            out = compile(qc, device, relabel_outputs=relabel)
+            assert out.count_ops()["cx"] <= plain
+            assert np.allclose(_bits_distribution(out), _bits_distribution(qc), atol=1e-7)

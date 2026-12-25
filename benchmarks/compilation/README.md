@@ -27,7 +27,8 @@ checks the small ones, and fails if any uses more gates than recorded in
 circuits. When QCC improves, rerun `run.py` to record it.
 
 `plugin.py` compares Qiskit with and without QCC as its optimization stage
-(below). `ends.py` compiles with the circuit's ends known (`keep="state"` and
+(below). `measured.py` compiles the same circuits measured at the end, as
+they run on a machine (Measured circuits, below). `ends.py` compiles with the circuit's ends known (`keep="state"` and
 `keep="counts"`, below). `heldout.py` compiles the 22 held-out random Hamiltonians (6–16
 qubits, seeds 100n + 7 and 100n + 8) onto the chip of `device.py` and checks
 them; the held-out totals of the chip network changes below come from it
@@ -979,6 +980,59 @@ Two-qubit gates / all gates with CX:
   local-Clifford charge (0.4.7, above) took the 8-qubit one from 349 / 713
   to 345 / 648 with CX, and from 331 / 1333 to 310 / 1119 CZs / gates with
   CZ (Qiskit 427 / 1720); no other circuit on the chip changed.
+
+## Measured circuits
+
+Every circuit that runs on a machine ends with measurements, and the other
+scripts compile the circuits without them. `measured.py` compiles the 8-
+and 16-qubit circuits with `measure_all`, with QCC's default contract
+(`keep="unitary"`, no `relabel_outputs`), all to all and on the chip of
+`device.py`, next to the same circuits unmeasured, Qiskit's level 3 (seed
+1) of the measured circuits and, on the chip, Qiskit with QCC as its
+optimization stage. Every output is checked by simulation: the measured
+ones must give the input's distribution of classical bits through their
+own measurements (`results/measured.csv`; 4-vCPU Xeon VM, Qiskit 2.6.0,
+one compilation per row).
+
+A measurement stops the passes that read the whole circuit at once, so
+before 2026-12-25 QCC compiled measured circuits worse than unmeasured
+ones: the 8-qubit Hamiltonian kept 189 CXs all to all measured, against
+113 unmeasured. Since then the core compiles a circuit's final measurements
+apart from the rest and puts each back on the wire (or physical qubit)
+where its qubit's state ends (`final_measurements` in
+`core/src/permutation.rs`, used by `compile_relabelling`,
+`compile_for_device` and the plugin's `compile`). Summed two-qubit gates /
+all gates, the same script with the build before and after:
+
+| target | gates | QCC unmeasured | QCC measured, before | QCC measured, after | Qiskit measured |
+|---|---|---|---|---|---|
+| all to all | cx | 2006 / 6821 | 2089 / 6916 | 1922 / 6759 | 2143 / 7763 |
+| all to all | cz | 1993 / 9517 | 2070 / 9858 | 1915 / 9255 | 2143 / 11552 |
+| chip | cx | 4077 / 9882 | 4190 / 10057 | 4077 / 9882 | 5153 / 12915 |
+| chip | cz | 4097 / 17594 | 4253 / 18089 | 4097 / 17594 | 5217 / 22588 |
+
+All to all, measured circuits now need fewer CXs than unmeasured ones:
+measured qubits may end on any wire (the QFT 68 → 56 CXs at 8 qubits, the
+Hamiltonian 113 → 101). On the chip, every measured row now has exactly
+the gates of its unmeasured one. The largest changes are the Hamiltonians
+(8 qubits all to all 189 → 101 CXs, chip 273 → 186; with CZ 174 → 101 and
+253 → 181) and the adders on the chip with CZ (57 → 52, 139 → 119). In
+geometric mean over the rows, QCC measured against Qiskit measured went
+0.958× → 0.909× all to all with CX and 0.868× → 0.840× on the chip with CX
+(0.952× → 0.907× and 0.862× → 0.825× with CZ).
+
+No QCC row has a two-qubit gate more. Eight have more gates in all: four
+with fewer two-qubit gates (up to chip CZ Clifford+T 16, 691 / 2621 →
+679 / 2685), four with as many (3 to 17 single-qubit gates more: chip CZ
+QFT 8 80 / 302 → 80 / 319, QAOA 16 180 / 698 → 180 / 703, Quantum
+Volume 8 111 / 686 → 111 / 689, all to all CZ QAOA 16 96 / 436 →
+96 / 440), where compiling the measurements along happened to leave fewer
+single-qubit gates (not examined further). As Qiskit's
+optimization stage on the chip, two of 32 rows have more two-qubit gates
+(CZ QFT 8 93 → 98, Clifford+T 8 233 → 240) and six fewer (CZ adder 16
+168 → 149); summed, CX 5090 / 10589 → 5090 / 10579, CZ 4793 / 19004 →
+4757 / 18689. Qiskit's routing of the measured circuit differs from the
+unmeasured one's, so the plugin's rows differ from `plugin.py`'s.
 
 ## With the ends known
 

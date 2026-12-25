@@ -1,0 +1,225 @@
+target,basis,family,qubits,compiler,two_qubit_gates,gates,seconds,verified
+all to all,cx,qft,8,qcc,68,120,0.005,True
+all to all,cx,qft,8,qcc measured,56,108,0.0029,True
+all to all,cx,qft,8,qiskit measured,56,129,0.0095,True
+all to all,cx,qft,16,qcc,262,429,0.0106,True
+all to all,cx,qft,16,qcc measured,238,405,0.0101,True
+all to all,cx,qft,16,qiskit measured,238,510,0.0301,True
+all to all,cx,qaoa,8,qcc,48,156,0.0026,True
+all to all,cx,qaoa,8,qcc measured,48,156,0.0022,True
+all to all,cx,qaoa,8,qiskit measured,48,174,0.0081,True
+all to all,cx,qaoa,16,qcc,96,310,0.0033,True
+all to all,cx,qaoa,16,qcc measured,96,310,0.0032,True
+all to all,cx,qaoa,16,qiskit measured,96,346,0.0086,True
+all to all,cx,quantum_volume,8,qcc,72,472,0.0063,True
+all to all,cx,quantum_volume,8,qcc measured,72,472,0.0065,True
+all to all,cx,quantum_volume,8,qiskit measured,72,472,0.0093,True
+all to all,cx,quantum_volume,16,qcc,369,2294,0.0276,True
+all to all,cx,quantum_volume,16,qcc measured,369,2294,0.0276,True
+all to all,cx,quantum_volume,16,qiskit measured,369,2294,0.0254,True
+all to all,cx,ghz,8,qcc,7,10,0.0004,True
+all to all,cx,ghz,8,qcc measured,7,10,0.0004,True
+all to all,cx,ghz,8,qiskit measured,7,10,0.0056,True
+all to all,cx,ghz,16,qcc,15,18,0.0004,True
+all to all,cx,ghz,16,qcc measured,15,18,0.0005,True
+all to all,cx,ghz,16,qiskit measured,15,18,0.0092,True
+all to all,cx,heisenberg,8,qcc,84,267,0.0042,True
+all to all,cx,heisenberg,8,qcc measured,84,267,0.0043,True
+all to all,cx,heisenberg,8,qiskit measured,84,356,0.0078,True
+all to all,cx,heisenberg,16,qcc,180,559,0.007,True
+all to all,cx,heisenberg,16,qcc measured,180,559,0.0075,True
+all to all,cx,heisenberg,16,qiskit measured,180,760,0.0318,True
+all to all,cx,adder,8,qcc,40,102,0.0029,True
+all to all,cx,adder,8,qcc measured,37,104,0.0022,True
+all to all,cx,adder,8,qiskit measured,49,117,0.0065,True
+all to all,cx,adder,16,qcc,92,238,0.0051,True
+all to all,cx,adder,16,qcc measured,85,244,0.0038,True
+all to all,cx,adder,16,qiskit measured,113,273,0.0083,True
+all to all,cx,clifford_t,8,qcc,77,271,0.0061,True
+all to all,cx,clifford_t,8,qcc measured,73,271,0.0041,True
+all to all,cx,clifford_t,8,qiskit measured,77,308,0.0084,True
+all to all,cx,clifford_t,16,qcc,151,471,0.0195,True
+all to all,cx,clifford_t,16,qcc measured,148,476,0.0147,True
+all to all,cx,clifford_t,16,qiskit measured,155,550,0.0139,True
+all to all,cx,hamiltonian,8,qcc,113,293,0.0382,True
+all to all,cx,hamiltonian,8,qcc measured,101,284,0.0177,True
+all to all,cx,hamiltonian,8,qiskit measured,191,474,0.0089,True
+all to all,cx,hamiltonian,16,qcc,332,811,0.1111,True
+all to all,cx,hamiltonian,16,qcc measured,313,781,0.0563,True
+all to all,cx,hamiltonian,16,qiskit measured,393,972,0.022,True
+all to all,cz,qft,8,qcc,68,237,0.0334,True
+all to all,cz,qft,8,qcc measured,56,196,0.0115,True
+all to all,cz,qft,8,qiskit measured,56,272,0.0075,True
+all to all,cz,qft,16,qcc,262,859,0.0573,True
+all to all,cz,qft,16,qcc measured,238,774,0.0312,True
+all to all,cz,qft,16,qiskit measured,238,1042,0.0264,True
+all to all,cz,qaoa,8,qcc,48,210,0.0237,True
+all to all,cz,qaoa,8,qcc measured,48,210,0.0226,True
+all to all,cz,qaoa,8,qiskit measured,48,267,0.008,True
+all to all,cz,qaoa,16,qcc,96,440,0.0229,True
+all to all,cz,qaoa,16,qcc measured,96,440,0.0336,True
+all to all,cz,qaoa,16,qiskit measured,96,536,0.0175,True
+all to all,cz,quantum_volume,8,qcc,72,568,0.0319,True
+all to all,cz,quantum_volume,8,qcc measured,72,568,0.0342,True
+all to all,cz,quantum_volume,8,qiskit measured,72,568,0.0094,True
+all to all,cz,quantum_volume,16,qcc,369,2786,0.1534,True
+all to all,cz,quantum_volume,16,qcc measured,369,2786,0.1513,True
+all to all,cz,quantum_volume,16,qiskit measured,369,2786,0.0394,True
+all to all,cz,ghz,8,qcc,7,45,0.0013,True
+all to all,cz,ghz,8,qcc measured,7,45,0.0013,True
+all to all,cz,ghz,8,qiskit measured,7,45,0.0069,True
+all to all,cz,ghz,16,qcc,15,93,0.0025,True
+all to all,cz,ghz,16,qcc measured,15,93,0.0024,True
+all to all,cz,ghz,16,qiskit measured,15,93,0.0095,True
+all to all,cz,heisenberg,8,qcc,84,398,0.0618,True
+all to all,cz,heisenberg,8,qcc measured,84,398,0.0616,True
+all to all,cz,heisenberg,8,qiskit measured,84,464,0.0095,True
+all to all,cz,heisenberg,16,qcc,180,868,0.0971,True
+all to all,cz,heisenberg,16,qcc measured,180,868,0.0991,True
+all to all,cz,heisenberg,16,qiskit measured,180,992,0.0295,True
+all to all,cz,adder,8,qcc,37,161,0.0094,True
+all to all,cz,adder,8,qcc measured,37,161,0.0093,True
+all to all,cz,adder,8,qiskit measured,49,233,0.0082,True
+all to all,cz,adder,16,qcc,85,361,0.0145,True
+all to all,cz,adder,16,qcc measured,85,361,0.0159,True
+all to all,cz,adder,16,qiskit measured,113,529,0.0101,True
+all to all,cz,clifford_t,8,qcc,77,334,0.0192,True
+all to all,cz,clifford_t,8,qcc measured,72,319,0.0109,True
+all to all,cz,clifford_t,8,qiskit measured,77,364,0.0106,True
+all to all,cz,clifford_t,16,qcc,151,591,0.0288,True
+all to all,cz,clifford_t,16,qcc measured,148,583,0.0284,True
+all to all,cz,clifford_t,16,qiskit measured,155,692,0.0179,True
+all to all,cz,hamiltonian,8,qcc,113,464,0.1125,True
+all to all,cz,hamiltonian,8,qcc measured,101,436,0.0391,True
+all to all,cz,hamiltonian,8,qiskit measured,191,868,0.0122,True
+all to all,cz,hamiltonian,16,qcc,329,1102,0.2717,True
+all to all,cz,hamiltonian,16,qcc measured,307,1017,0.0947,True
+all to all,cz,hamiltonian,16,qiskit measured,393,1801,0.0317,True
+chip,cx,qft,8,qcc,80,132,0.0949,True
+chip,cx,qft,8,qcc measured,80,132,0.1236,True
+chip,cx,qft,8,qiskit measured,102,188,0.0126,True
+chip,cx,qft,8,qiskit+qcc measured,92,144,0.026,True
+chip,cx,qft,16,qcc,353,520,0.212,True
+chip,cx,qft,16,qcc measured,353,520,0.242,True
+chip,cx,qft,16,qiskit measured,356,1324,0.0466,True
+chip,cx,qft,16,qiskit+qcc measured,348,516,0.0658,True
+chip,cx,qaoa,8,qcc,86,231,0.063,True
+chip,cx,qaoa,8,qcc measured,86,231,0.1142,True
+chip,cx,qaoa,8,qiskit measured,97,232,0.0133,True
+chip,cx,qaoa,8,qiskit+qcc measured,95,207,0.0226,True
+chip,cx,qaoa,16,qcc,178,397,0.0831,True
+chip,cx,qaoa,16,qcc measured,178,397,0.1222,True
+chip,cx,qaoa,16,qiskit measured,187,445,0.0349,True
+chip,cx,qaoa,16,qiskit+qcc measured,183,402,0.0464,True
+chip,cx,quantum_volume,8,qcc,111,511,0.101,True
+chip,cx,quantum_volume,8,qcc measured,111,511,0.1022,True
+chip,cx,quantum_volume,8,qiskit measured,108,575,0.0146,True
+chip,cx,quantum_volume,8,qiskit+qcc measured,108,542,0.0437,True
+chip,cx,quantum_volume,16,qcc,735,2666,0.7695,True
+chip,cx,quantum_volume,16,qcc measured,735,2666,0.8726,True
+chip,cx,quantum_volume,16,qiskit measured,846,3226,0.0616,True
+chip,cx,quantum_volume,16,qiskit+qcc measured,846,3043,0.2028,True
+chip,cx,ghz,8,qcc,7,10,0.0008,True
+chip,cx,ghz,8,qcc measured,7,10,0.0006,True
+chip,cx,ghz,8,qiskit measured,7,10,0.0099,True
+chip,cx,ghz,8,qiskit+qcc measured,7,10,0.0072,True
+chip,cx,ghz,16,qcc,15,18,0.0007,True
+chip,cx,ghz,16,qcc measured,15,18,0.0009,True
+chip,cx,ghz,16,qiskit measured,15,18,0.0092,True
+chip,cx,ghz,16,qiskit+qcc measured,15,18,0.0112,True
+chip,cx,heisenberg,8,qcc,84,263,0.0228,True
+chip,cx,heisenberg,8,qcc measured,84,263,0.022,True
+chip,cx,heisenberg,8,qiskit measured,84,356,0.0109,True
+chip,cx,heisenberg,8,qiskit+qcc measured,84,268,0.0571,True
+chip,cx,heisenberg,16,qcc,180,555,0.0316,True
+chip,cx,heisenberg,16,qcc measured,180,555,0.032,True
+chip,cx,heisenberg,16,qiskit measured,180,760,0.0144,True
+chip,cx,heisenberg,16,qiskit+qcc measured,180,537,0.067,True
+chip,cx,adder,8,qcc,55,153,0.0494,True
+chip,cx,adder,8,qcc measured,55,153,0.0871,True
+chip,cx,adder,8,qiskit measured,72,184,0.0116,True
+chip,cx,adder,8,qiskit+qcc measured,59,157,0.0179,True
+chip,cx,adder,16,qcc,133,347,0.1075,True
+chip,cx,adder,16,qcc measured,133,347,0.1398,True
+chip,cx,adder,16,qiskit measured,180,452,0.025,True
+chip,cx,adder,16,qiskit+qcc measured,157,397,0.0563,True
+chip,cx,clifford_t,8,qcc,175,456,0.171,True
+chip,cx,clifford_t,8,qcc measured,175,456,0.1916,True
+chip,cx,clifford_t,8,qiskit measured,249,546,0.0184,True
+chip,cx,clifford_t,8,qiskit+qcc measured,249,475,0.0622,True
+chip,cx,clifford_t,16,qcc,693,1241,0.7973,True
+chip,cx,clifford_t,16,qcc measured,693,1241,0.8196,True
+chip,cx,clifford_t,16,qiskit measured,782,1384,0.0565,True
+chip,cx,clifford_t,16,qiskit+qcc measured,780,1201,0.1424,True
+chip,cx,hamiltonian,8,qcc,186,429,0.3105,True
+chip,cx,hamiltonian,8,qcc measured,186,429,0.3239,True
+chip,cx,hamiltonian,8,qiskit measured,425,867,0.0181,True
+chip,cx,hamiltonian,8,qiskit+qcc measured,424,682,0.1029,True
+chip,cx,hamiltonian,16,qcc,1006,1953,1.8627,True
+chip,cx,hamiltonian,16,qcc measured,1006,1953,1.9735,True
+chip,cx,hamiltonian,16,qiskit measured,1463,2348,0.0677,True
+chip,cx,hamiltonian,16,qiskit+qcc measured,1463,1980,0.2874,True
+chip,cz,qft,8,qcc,80,319,0.3564,True
+chip,cz,qft,8,qcc measured,80,319,0.3977,True
+chip,cz,qft,8,qiskit measured,110,453,0.0183,True
+chip,cz,qft,8,qiskit+qcc measured,98,345,0.0779,True
+chip,cz,qft,16,qcc,353,1340,0.5255,True
+chip,cz,qft,16,qcc measured,353,1340,0.5756,True
+chip,cz,qft,16,qiskit measured,380,2022,0.0459,True
+chip,cz,qft,16,qiskit+qcc measured,348,1242,0.25,True
+chip,cz,qaoa,8,qcc,93,357,0.1889,True
+chip,cz,qaoa,8,qcc measured,93,357,0.2244,True
+chip,cz,qaoa,8,qiskit measured,97,449,0.0145,True
+chip,cz,qaoa,8,qiskit+qcc measured,92,356,0.1046,True
+chip,cz,qaoa,16,qcc,180,703,0.2678,True
+chip,cz,qaoa,16,qcc measured,180,703,0.2674,True
+chip,cz,qaoa,16,qiskit measured,193,874,0.0316,True
+chip,cz,qaoa,16,qiskit+qcc measured,182,704,0.1483,True
+chip,cz,quantum_volume,8,qcc,111,689,0.19,True
+chip,cz,quantum_volume,8,qcc measured,111,689,0.2357,True
+chip,cz,quantum_volume,8,qiskit measured,108,717,0.0151,True
+chip,cz,quantum_volume,8,qiskit+qcc measured,108,683,0.1051,True
+chip,cz,quantum_volume,16,qcc,783,4036,1.5715,True
+chip,cz,quantum_volume,16,qcc measured,783,4036,1.6084,True
+chip,cz,quantum_volume,16,qiskit measured,846,4469,0.0601,True
+chip,cz,quantum_volume,16,qiskit+qcc measured,846,4237,0.5746,True
+chip,cz,ghz,8,qcc,7,45,0.0029,True
+chip,cz,ghz,8,qcc measured,7,45,0.0028,True
+chip,cz,ghz,8,qiskit measured,7,45,0.0105,True
+chip,cz,ghz,8,qiskit+qcc measured,7,45,0.0109,True
+chip,cz,ghz,16,qcc,15,93,0.0055,True
+chip,cz,ghz,16,qcc measured,15,93,0.0091,True
+chip,cz,ghz,16,qiskit measured,15,93,0.0223,True
+chip,cz,ghz,16,qiskit+qcc measured,15,93,0.0185,True
+chip,cz,heisenberg,8,qcc,84,397,0.0855,True
+chip,cz,heisenberg,8,qcc measured,84,397,0.0989,True
+chip,cz,heisenberg,8,qiskit measured,84,464,0.0139,True
+chip,cz,heisenberg,8,qiskit+qcc measured,84,411,0.1203,True
+chip,cz,heisenberg,16,qcc,180,868,0.1367,True
+chip,cz,heisenberg,16,qcc measured,180,868,0.147,True
+chip,cz,heisenberg,16,qiskit measured,180,992,0.0182,True
+chip,cz,heisenberg,16,qiskit+qcc measured,180,838,0.1843,True
+chip,cz,adder,8,qcc,52,233,0.1057,True
+chip,cz,adder,8,qcc measured,52,233,0.1302,True
+chip,cz,adder,8,qiskit measured,72,326,0.013,True
+chip,cz,adder,8,qiskit+qcc measured,54,224,0.0702,True
+chip,cz,adder,16,qcc,119,530,0.1637,True
+chip,cz,adder,16,qcc measured,119,530,0.1997,True
+chip,cz,adder,16,qiskit measured,180,789,0.023,True
+chip,cz,adder,16,qiskit+qcc measured,149,596,0.1834,True
+chip,cz,clifford_t,8,qcc,170,743,0.3912,True
+chip,cz,clifford_t,8,qcc measured,170,743,0.3992,True
+chip,cz,clifford_t,8,qiskit measured,251,949,0.0212,True
+chip,cz,clifford_t,8,qiskit+qcc measured,240,838,0.2704,True
+chip,cz,clifford_t,16,qcc,679,2685,1.1534,True
+chip,cz,clifford_t,16,qcc measured,679,2685,1.1725,True
+chip,cz,clifford_t,16,qiskit measured,790,2869,0.0624,True
+chip,cz,clifford_t,16,qiskit+qcc measured,709,2401,1.8018,True
+chip,cz,hamiltonian,8,qcc,181,726,0.6823,True
+chip,cz,hamiltonian,8,qcc measured,181,726,0.6791,True
+chip,cz,hamiltonian,8,qiskit measured,427,1720,0.027,True
+chip,cz,hamiltonian,8,qiskit+qcc measured,351,1261,0.707,True
+chip,cz,hamiltonian,16,qcc,1010,3830,4.7591,True
+chip,cz,hamiltonian,16,qcc measured,1010,3830,4.5562,True
+chip,cz,hamiltonian,16,qiskit measured,1477,5357,0.082,True
+chip,cz,hamiltonian,16,qiskit+qcc measured,1294,4415,2.6829,True
