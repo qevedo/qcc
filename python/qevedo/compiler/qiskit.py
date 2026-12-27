@@ -29,6 +29,7 @@ only, use the transpiler plugin instead (:mod:`qevedo.compiler.qiskit_plugin`).
 from __future__ import annotations
 
 import dataclasses
+import math
 
 from qiskit.circuit import (
     Barrier,
@@ -41,6 +42,7 @@ from qiskit.circuit import (
 from qiskit.circuit.library import get_standard_gate_name_mapping
 from qiskit.transpiler import Layout, Target, TranspileLayout
 
+from qevedo.compiler.calibration import best_placement
 from qevedo.compiler.compiler import CompileOptions, compile_circuit
 from qevedo.compiler.device import DeviceSpec
 from qevedo.compiler.devices import get_device
@@ -248,6 +250,7 @@ def compile(
     *,
     relabel_outputs: bool = False,
     keep: str = "unitary",
+    noise_aware: bool = True,
 ) -> QuantumCircuit:
     """Compile a Qiskit circuit for a machine with QCC: lowering to its
     gates, layout, routing and optimization.
@@ -265,7 +268,16 @@ def compile(
     from |0...0>; or ``"counts"``, the distribution of outcomes from
     |0...0>. The last two use that every qubit starts in |0> and is
     measured at the end, and save two-qubit gates at the circuit's ends.
+
+    With ``noise_aware`` (the default) and a backend or ``Target`` that
+    reports gate errors, the compiled circuit is then moved, gate for gate,
+    to the machine's qubits wired the same way where its estimated success
+    (the product of ``1 - error`` over its gates and readouts, idle errors
+    left out) is highest; it stays where it is unless that is strictly
+    better (:func:`qevedo.compiler.calibration.best_placement`). The gate
+    counts do not change.
     """
+    calibration = _calibration(target) if noise_aware else None
     device = _resolve(target)
     if circuit.num_qubits > device.qubits:
         raise ValueError(
@@ -294,6 +306,8 @@ def compile(
     else:
         out = circuit.copy_empty_like()
     out.global_phase = 0
+    if routed and calibration is not None:
+        physical = _best_qubits(compiled, physical, device, calibration)
     for inst in compiled.instructions:
         out.append(
             _operation(inst.name, inst.params, len(inst.qubits), gates),
@@ -304,6 +318,79 @@ def compile(
     if layout is not None:
         out._layout = layout
     return out
+
+
+def _calibration(target) -> Target | None:
+    """The backend's ``Target`` when it reports an error for some gate,
+    else None (a DeviceSpec, a device's name, or a target without
+    calibration data)."""
+    if isinstance(target, (DeviceSpec, str)):
+        return None
+    target = target if isinstance(target, Target) else getattr(target, "target", None)
+    if not isinstance(target, Target):
+        return None
+    for name in target.operation_names:
+        for props in (target[name] or {}).values():
+            if props is not None and props.error:
+                return target
+    return None
+
+
+def _gate_cost(target: Target):
+    """``-log(1 - error)`` of a gate on given physical qubits, from the
+    target's calibration: 0 where no error is reported, ``inf`` where the
+    gate cannot run (not offered there, or an error of 1 or more)."""
+    memo: dict[tuple[str, tuple[int, ...]], float] = {}
+
+    def cost(name: str, qubits: tuple[int, ...]) -> float:
+        key = (name, qubits)
+        if key not in memo:
+            memo[key] = _one_gate_cost(target, name, qubits)
+        return memo[key]
+
+    return cost
+
+
+def _one_gate_cost(target: Target, name: str, qubits: tuple[int, ...]) -> float:
+    if name not in target.operation_names or not target.instruction_supported(name, qubits):
+        return math.inf
+    table = target[name]
+    props = table.get(qubits) if table else None
+    if props is None and table and None in table:
+        props = table[None]
+    error = None if props is None else props.error
+    if not error:
+        return 0.0
+    if error >= 1.0:
+        return math.inf
+    return -math.log1p(-error)
+
+
+def _best_qubits(
+    compiled: Circuit, physical: list[int], device: DeviceSpec, target: Target
+) -> list[int]:
+    """``physical`` (the machine's qubit for each of the compiled circuit's)
+    composed with the move to the machine's best qubits for the circuit's
+    gates, a permutation of the machine's qubits; ``physical`` itself when
+    no other placement is strictly better."""
+    gates = [
+        (inst.name, tuple(physical[q.index] for q in inst.qubits))
+        for inst in compiled.instructions
+        if inst.name != "barrier"
+    ]
+    neighbours: dict[int, set[int]] = {p: set() for p in range(device.qubits)}
+    for a, b in device.edges:
+        neighbours[a].add(b)
+        neighbours[b].add(a)
+    move = best_placement(gates, neighbours, _gate_cost(target))
+    if move is None:
+        return physical
+    # The machine's other qubits fill the places left, in order, so the
+    # layout stays a permutation of the machine's qubits.
+    free_from = sorted(set(range(device.qubits)) - set(move))
+    free_to = sorted(set(range(device.qubits)) - set(move.values()))
+    move.update(zip(free_from, free_to))
+    return [move[p] for p in physical]
 
 
 def _connected_part(device: DeviceSpec) -> tuple[DeviceSpec, list[int]]:

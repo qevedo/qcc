@@ -1,0 +1,227 @@
+"""Moving a compiled circuit to a machine's best qubits.
+
+QCC places and routes a circuit by the coupling graph alone. A machine's
+calibration says which qubits, couplers and readouts are good today, and a
+compiled circuit can be moved, gate for gate, to any other qubits wired the
+same way: its gate counts do not change, its chance of running without an
+error does. mapomatic (Nation and Treinish, arXiv:2209.15512) and Qiskit's
+``VF2PostLayout`` do this after layout and routing, Qiskit's with a
+call limit on its search.
+
+:func:`best_placement` scores a placement exactly instead: the estimated
+success of the compiled circuit, the product of ``1 - error`` over each of
+its gates and readouts where they would run (idle errors are not in it, as
+they are not in Qiskit's score), and searches every placement by branch and
+bound, cheapest first. A placement costs the sum of ``-log(1 - error)``
+over the circuit's gates, which splits into a cost per qubit (its
+single-qubit gates and readout) and a cost per coupler (its two-qubit gates,
+by direction), so the cost of a partial placement plus the cheapest each
+unplaced qubit and coupler could cost bounds every completion of it.
+
+This module knows nothing of Qiskit: ``cost(name, qubits)`` gives one gate's
+``-log(1 - error)`` (``math.inf`` where the gate cannot run), and
+:mod:`qevedo.compiler.qiskit` builds it from a backend's ``Target``.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+from collections.abc import Callable, Iterable
+
+__all__ = ["best_placement", "placement_cost"]
+
+#: Search steps (partial placements tried) before the search stops and
+#: keeps the best placement found so far. Large enough to finish on every
+#: benchmark circuit on IBM's 127- to 156-qubit machines (see
+#: benchmarks/compilation/calibrated.py); the result is never worse than
+#: where the circuit already is, finished or not.
+STEP_LIMIT = 200_000
+#: A placement replaces the current one only if it costs less by more than
+#: this (in -log of the estimated success): ties keep the circuit in place.
+_MARGIN = 1e-12
+
+Gate = tuple[str, tuple[int, ...]]
+
+
+def placement_cost(
+    gates: Iterable[Gate],
+    cost: Callable[[str, tuple[int, ...]], float],
+    mapping: dict[int, int] | None = None,
+) -> float:
+    """``-log`` of the estimated success of ``gates`` (``(name, qubits)``
+    pairs on physical qubits), each moved by ``mapping`` (unmoved where
+    absent); ``math.inf`` when a gate cannot run where it lands."""
+    mapping = mapping or {}
+    return sum(cost(name, tuple(mapping.get(q, q) for q in qubits)) for name, qubits in gates)
+
+
+def best_placement(
+    gates: list[Gate],
+    neighbours: dict[int, Iterable[int]],
+    cost: Callable[[str, tuple[int, ...]], float],
+    *,
+    step_limit: int = STEP_LIMIT,
+) -> dict[int, int] | None:
+    """The cheapest way to move ``gates`` to other physical qubits.
+
+    ``gates`` are ``(name, qubits)`` pairs on a machine's physical qubits,
+    of one or two qubits each (barriers left out); ``neighbours`` gives each
+    of the machine's qubits the qubits it is coupled to (either way: the
+    direction a two-qubit gate may run is ``cost``'s to say, by returning
+    ``math.inf``); ``cost`` gives a gate's ``-log(1 - error)`` where it
+    would run.
+
+    Returns a map from each qubit the gates use to the machine qubit it
+    should move to (one-to-one, every two-qubit gate on a coupled pair),
+    or None when no placement found within ``step_limit`` search steps is
+    strictly cheaper than where the gates are.
+    """
+    # The circuit as a graph: its qubits and the couplers it uses.
+    single: dict[int, Counter] = {}
+    double: dict[tuple[int, int], Counter] = {}
+    for name, qubits in gates:
+        if len(qubits) == 1:
+            single.setdefault(qubits[0], Counter())[name] += 1
+        elif len(qubits) == 2:
+            a, b = qubits
+            if a == b:
+                raise ValueError(f"gate {name} acts twice on qubit {a}")
+            key = (min(a, b), max(a, b))
+            # The gate's name and whether it runs from the pair's smaller
+            # qubit to its larger one.
+            double.setdefault(key, Counter())[(name, a < b)] += 1
+        else:
+            raise ValueError(f"gate {name} acts on {len(qubits)} qubits; expected one or two")
+    used = sorted(set(single) | {q for pair in double for q in pair})
+    if not used:
+        return None
+    machine = sorted(neighbours)
+    adjacent = {p: set(neighbours[p]) for p in machine}
+    for p in machine:
+        for r in adjacent[p]:
+            adjacent.setdefault(r, set()).add(p)
+    machine = sorted(adjacent)
+    if any(q not in adjacent for q in used):
+        raise ValueError("the gates use a qubit the machine does not have")
+
+    # What each circuit qubit would cost on each machine qubit, and each of
+    # its couplers on each coupled pair, in both directions.
+    node_cost = {
+        q: {
+            p: sum(count * cost(name, (p,)) for name, count in single.get(q, Counter()).items())
+            for p in machine
+        }
+        for q in used
+    }
+
+    def edge_cost(pair: tuple[int, int], a: int, b: int) -> float:
+        # The cost of the circuit's coupler `pair` on the machine's (a, b),
+        # its smaller qubit on a.
+        return sum(
+            count * cost(name, (a, b) if forward else (b, a))
+            for (name, forward), count in double[pair].items()
+        )
+
+    couplers = {(a, b) for a in machine for b in adjacent[a]}
+    pair_cost = {pair: {(a, b): edge_cost(pair, a, b) for a, b in couplers} for pair in double}
+
+    current = sum(node_cost[q][q] for q in used) + sum(
+        pair_cost[pair].get(pair, math.inf) for pair in double
+    )
+    order = _order(used, double)
+    position = {q: i for i, q in enumerate(order)}
+    # Each coupler is priced when its later qubit (in `order`) is placed.
+    earlier: dict[int, list[tuple[int, tuple[int, int]]]] = {q: [] for q in order}
+    for a, b in double:
+        first, last = (a, b) if position[a] < position[b] else (b, a)
+        earlier[last].append((first, (a, b)))
+    # The cheapest each qubit and coupler could cost anywhere: the bound of
+    # everything from position i on is the sum of these over it.
+    bound = [0.0] * (len(order) + 1)
+    for i in range(len(order) - 1, -1, -1):
+        q = order[i]
+        least = min(node_cost[q].values()) + sum(
+            min(pair_cost[pair].values()) for _, pair in earlier[q]
+        )
+        bound[i] = bound[i + 1] + least
+
+    best_cost = current - _MARGIN
+    best: list[int] | None = None
+    image: list[int] = [0] * len(order)
+    taken: set[int] = set()
+    steps = 0
+
+    def price(q: int, p: int) -> float:
+        # Placing circuit qubit q on machine qubit p, beside the qubits
+        # placed before it.
+        total = node_cost[q][p]
+        for other, pair in earlier[q]:
+            r = image[position[other]]
+            # The pair's smaller qubit goes first.
+            total += pair_cost[pair].get((p, r) if q == pair[0] else (r, p), math.inf)
+        return total
+
+    def search(i: int, spent: float) -> None:
+        nonlocal best_cost, best, steps
+        if i == len(order):
+            best_cost, best = spent, list(image)
+            return
+        q = order[i]
+        if earlier[q]:
+            anchor = image[position[earlier[q][0][0]]]
+            candidates = adjacent[anchor] - taken
+        else:
+            candidates = [p for p in machine if p not in taken]
+        priced = sorted((price(q, p), p) for p in candidates)
+        for extra, p in priced:
+            if steps >= step_limit:
+                return
+            if spent + extra + bound[i + 1] >= best_cost:
+                # Sorted: no later candidate does better.
+                return
+            steps += 1
+            image[i] = p
+            taken.add(p)
+            search(i + 1, spent + extra)
+            taken.discard(p)
+
+    search(0, 0.0)
+    if best is None:
+        return None
+    return {q: best[position[q]] for q in used}
+
+
+def _order(used: list[int], double: dict[tuple[int, int], Counter]) -> list[int]:
+    """The circuit's qubits in the order the search places them: each
+    connected part in turn, largest first, each qubit after one of its
+    neighbours where it can be (so its candidates are that neighbour's
+    neighbours), the qubit with most placed neighbours next."""
+    links: dict[int, set[int]] = {q: set() for q in used}
+    for a, b in double:
+        links[a].add(b)
+        links[b].add(a)
+    parts: list[list[int]] = []
+    seen: set[int] = set()
+    for root in used:
+        if root in seen:
+            continue
+        part, stack = {root}, [root]
+        while stack:
+            for other in links[stack.pop()] - part:
+                part.add(other)
+                stack.append(other)
+        seen |= part
+        parts.append(sorted(part))
+    parts.sort(key=lambda part: (-len(part), part[0]))
+    order: list[int] = []
+    for part in parts:
+        placed: set[int] = set()
+        left = set(part)
+        while left:
+            # Most placed neighbours, then most neighbours, then lowest.
+            q = min(left, key=lambda v: (-len(links[v] & placed), -len(links[v]), v))
+            order.append(q)
+            placed.add(q)
+            left.discard(q)
+    return order

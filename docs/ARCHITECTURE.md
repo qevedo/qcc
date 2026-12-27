@@ -438,7 +438,32 @@ two-qubit gates than Qiskit's level 3 (0.842× with CX, 0.827× with CZ), and
 21–22% fewer gates in all (0.781×, 0.789×).
 
 Still to come: technology-specific constraints from `DeviceSpec.gate_rules`,
-and error rates in the layout.
+and error rates inside layout and routing.
+
+### A machine's best qubits (Qiskit bridge)
+
+The core places and routes by the coupling graph alone. Since 0.4.32,
+`qevedo.compiler.qiskit.compile(circuit, backend)` then moves the compiled
+circuit, gate for gate, to the qubits of the machine wired the same way
+where its estimated success is highest, when the backend reports gate
+errors (`python/qevedo/compiler/calibration.py`; `noise_aware=False` keeps
+it where the core left it). This is the job of mapomatic (Nation and
+Treinish, arXiv:2209.15512) and of Qiskit's `VF2PostLayout`. The score is
+the product of `1 - error` over every gate and readout of the circuit
+where it would run (idle errors left out): its `-log` is a sum of a cost
+per circuit qubit (its single-qubit gates and readout on a machine qubit)
+and a cost per coupler (its two-qubit gates, by direction, on a machine
+pair; infinite where a gate cannot run). `best_placement` searches every
+one-to-one placement that keeps each coupler on a coupled pair, by
+branch and bound: qubits placed one at a time, each after a placed
+neighbour (so its candidates are that neighbour's neighbours), candidates
+tried cheapest first, and a branch cut when its cost plus the cheapest
+each unplaced qubit and coupler could cost anywhere reaches the best
+found. The circuit stays where it is unless a placement is strictly
+cheaper; after 200 000 steps the search keeps the best found so far.
+Every benchmark circuit (8 and 16 qubits) on five IBM snapshots finishes
+in 5–100 ms with the exact optimum (checked against an unlimited search);
+the 64-qubit GHZ circuit on Fez stops at the limit (0.4 s).
 
 ### Known ends (`keep`)
 

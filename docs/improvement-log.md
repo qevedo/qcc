@@ -8,6 +8,72 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-27 — The compiled circuit on the machine's best qubits (0.4.32)
+
+**What.** `qevedo.compiler.qiskit.compile(circuit, backend)` gains
+`noise_aware` (default True). When the backend or `Target` reports gate
+errors, the circuit QCC compiled is moved, gate for gate, to the qubits of
+the machine wired the same way where its estimated success, the product of
+1 − error over its gates and readouts, is highest. The new module
+`python/qevedo/compiler/calibration.py` does the search
+(`best_placement`, `placement_cost`): the cost (−log of the estimate)
+splits into a cost per circuit qubit on each machine qubit and per
+coupler on each machine pair, by direction (infinite where a gate cannot
+run), and a branch and bound places qubits one at a time, each beside a
+placed neighbour, cheapest candidates first, cutting a branch when its
+cost plus the cheapest each unplaced qubit and coupler could cost reaches
+the best found. The circuit moves only if strictly cheaper; the search
+stops after 200 000 steps with the best found. The layout reported to
+Qiskit follows the move. DeviceSpecs, device names and targets without
+errors are untouched.
+
+**Why.** Next 20 of experiments.md, measured on 2026-12-22: QCC placed by
+the coupling graph alone, and its circuits on IBM snapshots had half the
+estimated success they could have on the same qubits' wiring. Every
+circuit compiled for a real machine gains from it, with no gate more; the
+technique is published (mapomatic, Nation and Treinish,
+arXiv:2209.15512; Qiskit's VF2PostLayout) and verifiable end to end. It
+was chosen over the rest of Next 0 (measured circuits: a niche layout
+case, two plugin rows, timing jobs, mid-circuit segments with no
+benchmark yet) as the largest effect on what users run.
+
+**Measured.** `benchmarks/compilation/calibrated.py` (new; 16 measured
+circuits × FakeFez, FakeTorino, FakeMarrakesh, FakeKingston,
+FakeSherbrooke of qiskit-ibm-runtime 0.53.0; 4-vCPU Xeon VM, Qiskit
+2.6.0). Geometric mean of the estimated success, QCC in place → QCC
+(Qiskit level 3, seed 1): Fez 0.138 → 0.318 (0.276), Torino 0.108 →
+0.188 (0.157), Marrakesh 0.186 → 0.411 (0.379), Kingston 0.354 → 0.480
+(0.430), Sherbrooke 0.054 → 0.060 (0.072). 72 of 80 rows better, none
+worse; all 80 outputs have the in-place output's gates, only supported
+gates with errors below 1, and the input's distribution (simulated on the
+used qubits). The search took 5–100 ms per row (median 10 ms) and found
+the exact optimum on every row (the same cost as an unlimited search). On
+wide circuits on Fez: GHZ-32 0.15 s, Heisenberg-48 0.31 s, GHZ-120
+0.29 s, all finished; GHZ-64 hit the step limit at 0.41 s, 1.6% (in −log)
+above what 5 M steps find in 8.6 s. Qiskit's VF2PostLayout with
+`strict_direction=True` reaches the same score on all 80 rows: the gain is
+over QCC in place. `check.py` passes unchanged (the core is untouched);
+core tests 162, Python 360 (46 new in `test_calibration.py`: the search
+against brute force on 40 random small machines with one-way and broken
+couplers, never worse at any step limit, moves through the bridge with
+counts, observables through the moved layout, IBM snapshots; mutation
+checks: an overstated bound fails 26, flipped directions 17, the bridge
+without the move 3), wasm builds.
+
+**Tried and dropped.** The 2026-12-22 baseline (VF2PostLayout with
+`strict_direction=False`, Fez 0.280, 5 Torino rows worse) was the
+competitor at a weaker setting; at its right setting it ties. A Rust port:
+not needed at these sizes. See experiments.md.
+
+**Learned.** Check the competitor's pass at its right setting before
+calling a gain; undo mutations from a backup copy, not `git checkout`.
+On Eagle's one-way couplers few placements share the wiring, and
+Qiskit's layout chosen with the errors before routing wins there: errors
+belong in the core's layout next.
+
+**Next.** Next 20 (a)–(d): errors in the layout before routing and in
+routing, idle errors, the search for wide circuits; Next 0's open items.
+
 ## 2026-12-25 — Measured circuits compiled as well as unmeasured ones (0.4.31)
 
 **What.** A circuit's final measurements (each after everything else on

@@ -29,7 +29,9 @@ circuits. When QCC improves, rerun `run.py` to record it.
 `plugin.py` compares Qiskit with and without QCC as its optimization stage
 (below). `measured.py` compiles the same circuits measured at the end, as
 they run on a machine (Measured circuits, below). `ends.py` compiles with the circuit's ends known (`keep="state"` and
-`keep="counts"`, below). `heldout.py` compiles the 22 held-out random Hamiltonians (6–16
+`keep="counts"`, below). `calibrated.py` compiles the measured circuits for
+five IBM calibration snapshots and scores each output's estimated success
+(A machine's calibration, below). `heldout.py` compiles the 22 held-out random Hamiltonians (6–16
 qubits, seeds 100n + 7 and 100n + 8) onto the chip of `device.py` and checks
 them; the held-out totals of the chip network changes below come from it
 (0.4.17: 10068 CNOTs with CX, 9963 CZs with CZ). With `--family clifford_t`
@@ -1100,3 +1102,49 @@ state; the pass inside the core does more (repeated rounds, leading
 single-qubit runs taken into the blocks, the pipeline run again), as the
 as-built rows show (0.691× and 0.849× summed).
 
+
+## A machine's calibration
+
+`calibrated.py` compiles the 8- and 16-qubit circuits of `circuits.py`,
+with `measure_all`, for five calibration snapshots of IBM machines that
+ship with qiskit-ibm-runtime 0.53.0 (FakeFez, FakeTorino, FakeMarrakesh,
+FakeKingston: Heron, CZ; FakeSherbrooke: Eagle, ECR one way per coupler)
+and scores each output by its estimated success: the product of 1 − error
+over every gate and readout in the snapshot (idle errors left out, as in
+Qiskit's own placement score). Compilers: QCC with `noise_aware=False`
+(where its layout and routing leave the circuit, as before 0.4.32); QCC's
+default, which moves the compiled circuit gate for gate to the best qubits
+wired the same way (`qevedo/compiler/calibration.py`, an exact
+branch-and-bound search); the in-place output moved by Qiskit's
+`VF2PostLayout` (`strict_direction=True`, seed 0); and Qiskit's
+`transpile` at level 3 (seed 1), which uses the calibration from its
+layout on. Every QCC output is checked: each gate is offered where it is
+with an error below 1, it has exactly the gates of the in-place output, and
+its distribution of classical bits, simulated on the qubits it uses,
+equals the input's (all 80). `results/calibrated.csv`; 4-vCPU Xeon VM,
+Qiskit 2.6.0.
+
+Geometric mean of the estimated success over the 16 circuits:
+
+| snapshot | QCC in place | QCC | QCC + VF2PostLayout | Qiskit level 3 | QCC rows better / worse than in place |
+|---|---|---|---|---|---|
+| FakeFez | 0.138 | 0.318 | 0.318 | 0.276 | 16 / 0 |
+| FakeTorino | 0.108 | 0.188 | 0.188 | 0.157 | 16 / 0 |
+| FakeMarrakesh | 0.186 | 0.411 | 0.411 | 0.379 | 16 / 0 |
+| FakeKingston | 0.354 | 0.480 | 0.480 | 0.430 | 16 / 0 |
+| FakeSherbrooke | 0.054 | 0.060 | 0.060 | 0.072 | 8 / 0 |
+
+The move never lowers the estimate (it keeps the circuit in place unless
+a placement is strictly better) and raises it on 72 of 80 rows. Qiskit's
+`VF2PostLayout` with `strict_direction=True` reaches the same score as the
+exact search on every row; QCC's search does it inside `compile`, in
+5–100 ms per circuit (median 10 ms). Qiskit's level 3 is lower on 9 of
+80 rows than QCC in place, and higher than QCC's default on the
+Eagle snapshot: there the one-way ECR couplers leave few placements of
+the same wiring (8 of 16 circuits cannot move to anything better), and
+Qiskit chooses its layout with the errors before routing, which QCC does
+not yet. The Heron rows mix both effects: QCC uses fewer two-qubit gates
+(Hamiltonian-8 on Fez 322 CZs against Qiskit's 440). Past about 60 qubits
+the search can stop at its step limit (200 000) with the best placement
+found so far: the 64-qubit GHZ circuit on Fez in 0.4 s, at a cost 1.6%
+(in −log of the estimate) above what 5 M steps find.
