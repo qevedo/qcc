@@ -71,6 +71,13 @@ On Eagle's one-way couplers few placements share the wiring, and
 Qiskit's layout chosen with the errors before routing wins there: errors
 belong in the core's layout next.
 
+**Release.** 0.4.32 (b6380ff): Release run 52083048376 lost its macOS
+x86_64 runner on attempts 1–3 ("cancelled"); `retry-release.yml` reran it
+and attempt 4 passed every job, published to PyPI (0.4.32, six files) and
+created the GitHub release v0.4.32. qevedo.com (1ed2cda: methods entry,
+benchmarks paragraph and table, home highlight) was live 2 minutes after
+the push (Last-Modified 10:10:33 GMT).
+
 **Next.** Next 20 (a)–(d): errors in the layout before routing and in
 routing, idle errors, the search for wide circuits; Next 0's open items.
 

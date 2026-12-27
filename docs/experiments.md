@@ -490,6 +490,7 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 
 ## Method lessons
 
+- **A release can need every retry** (2026-12-27): 0.4.32's macOS x86_64 wheel job got no runner on three attempts; the fourth (the last `retry-release.yml` allows) published, about 85 minutes after the push. Wait for attempt 4 before reporting a release as failed.
 - **Undo a mutation from a backup, not with git** (2026-12-27): `git checkout <file>` after a mutation check put back the committed file and dropped the whole uncommitted change to it (`qiskit.py`); copy the file to scratch before mutating and copy it back. A benchmark already running keeps the module it imported, so its results were unaffected.
 - **Check a competitor's pass at the right setting before calling a gain** (2026-12-27): the prototype's VF2PostLayout ran with `strict_direction=False` and looked 12% worse than the exact search on Fez; at `strict_direction=True` it was equal on every row.
 - **Old build's tests from another directory** (2026-12-25): pytest run from `python/` imports the source tree (with the editable build's `_core`) before any installed wheel; to check that a new test fails on the old build, copy the test file elsewhere and run it with the old environment's interpreter there (the new measured test failed on 0.4.30, both targets).
