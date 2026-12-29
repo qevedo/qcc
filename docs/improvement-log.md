@@ -77,6 +77,13 @@ than on a small region of it (Fez Hamiltonian-8 322 against 184 CZs):
 the 19-qubit chip of `device.py` could not show it. Finding why is now
 first in Next; it may also cut the time the regions cost.
 
+**Release.** 0.4.33 (1d40691): Release run 52492209405 lost its macOS
+aarch64 wheel runner on attempts 1–3 ("cancelled"); `retry-release.yml`
+reran it and attempt 4 passed every job, published to PyPI (0.4.33, six
+files, 10:58 UTC) and created the GitHub release v0.4.33. qevedo.com
+(95985ed: methods entry, benchmarks paragraph and table, home highlight)
+was live 2 minutes after the push (Last-Modified 11:03:30 GMT).
+
 **Next.** The core on a large machine (Next 0 first); the regions' time
 (skip regions that cannot win); errors inside the core's layout and
 routing; idle errors in the score.
