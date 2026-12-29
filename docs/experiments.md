@@ -17,6 +17,11 @@ stated) and only comparable within that run.
 
 In priority order. Replace this list at the end of each run.
 
+0. **First: the core on a large machine** (2026-12-29, Next 20 b): the
+   same 8-qubit Hamiltonian needs 322 CZs compiled for all 156 qubits of
+   FakeFez and 184 for a region of 8 to 12 qubits (Clifford+T-8 228 against
+   160); find why (layout search or chip-network limits on large devices)
+   before tuning the regions' time.
 0. **Measured circuits, what is left** (2026-12-25; the split shipped,
    see **Worked**; `benchmarks/compilation/measured.py`). (a) On a chip, a
    qubit that is only measured, numbered after every qubit the body uses,
@@ -114,21 +119,28 @@ In priority order. Replace this list at the end of each run.
     JSON (GPi, GPi2, ZZ) and Quantinuum's (U1q, ZZPhase) from a compiled
     circuit; `if_test` and delays through `qevedo.compiler.qiskit`;
     parametric circuits compiled once and bound later.
-20. **Noise-aware layout, what is left** (2026-12-27; the move to the best
-    qubits of the same wiring shipped in 0.4.32, see **Worked**;
-    `benchmarks/compilation/calibrated.py`). (a) Errors before routing:
-    on FakeSherbrooke (Eagle, one-way ECR) the move helps 8 of 16 circuits
-    only (geometric mean 0.054 → 0.060) and Qiskit level 3 reads 0.072,
-    since it lays out with the errors (VF2Layout) before routing; give the
-    core's layout search (`core/src/routing/perfect.rs`, SABRE's starts)
-    per-qubit and per-coupler weights, or route from the k best placements
-    of the logical circuit's interaction graph. (b) Errors inside routing:
-    SWAPs priced by their couplers' errors. (c) Idle errors (T1/T2 and the
-    schedule's durations) in the score: the estimate leaves them out, as
-    Qiskit's does. (d) Wide circuits: past ~60 qubits the search stops at
-    200 000 steps (GHZ-64 on Fez 1.6% above 5 M steps); a Rust version or a
-    tighter bound would finish. (e) Whether the estimate tracks real
-    success: no hardware here.
+20. **Noise-aware layout, what is left** (2026-12-27, 2026-12-29; the move
+    shipped in 0.4.32 and the regions in 0.4.33, see **Worked**;
+    `benchmarks/compilation/calibrated.py`). (a) The regions' time: about
+    5× on Heron (39–45 s against 8–9 s for the 16 circuits); a cheap
+    estimate of a region's result (route only, or the first pass) to skip
+    the full compilation of regions that cannot win, or regions only when
+    the moved output's estimate is far from the regions' bound. (b) The
+    core's layout on a large machine is weak: compiled for a region of
+    8–12 qubits, Fez Hamiltonian-8 needs 184 CZs, on all 156 qubits 322
+    (Clifford+T-8 160 against 228); the chip of `device.py` has 19 qubits
+    and never showed it. Look at what `compile_for_device` does with spare
+    qubits (layout search, chip networks limited by device size?): this
+    may be the larger gain, and it would also speed up the whole-machine
+    compilation. (c) Errors inside routing (SWAPs priced by their
+    couplers) and in the core's layout. (d) Idle errors (T1/T2 and the
+    schedule's durations) in the score. (e) The rows still below Qiskit:
+    Sherbrooke QV-16 (the region kept has 1161 ECRs against 849 whole),
+    the Sherbrooke GHZ rows (Qiskit's chain is a little better: regions
+    grow by qubit and coupler cost, not along the circuit's own graph);
+    regions shaped by the circuit's interaction graph (VF2-like). (f) Wide
+    circuits: past ~60 qubits the move's search stops at 200 000 steps.
+    (g) Whether the estimate tracks real success: no hardware here.
 21. **Known ends, what is left** (0.4.30 shipped `keep="state"` and
     `keep="counts"`, `core/src/boundary.rs`; `benchmarks/compilation/ends.py`).
     With random product inputs: 0.972–0.975× summed CXs with `"state"`,
@@ -181,6 +193,7 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 | Date | Version | Change | Effect |
 |---|---|---|---|
+| 2026-12-29 | 0.4.33 | Compiled for the machine's best regions (Qiskit bridge, `compile(circuit, backend)` with calibration; `regions=` limits them, `0` = 0.4.32): `good_regions` (`calibration.py`) grows a connected region from every qubit (outside qubit of least readout + mean physical 1q cost + 3 × cheapest coupler into the region; nothing that cannot run); the cheapest region of n, n + 2 and n + 4 qubits each become a `DeviceSpec`; each result moved by `best_placement`, the highest estimate kept, whole machine on a tie (`_compiled_where_best`, `_regions` in `qiskit.py`). Tannu and Qureshi arXiv:1805.10224; Ji, Brandhofer, Polian arXiv:2207.08205 | `calibrated.py`, 16 measured circuits × 5 snapshots, geometric mean, 0.4.32 → 0.4.33 (Qiskit level 3): Fez 0.318 → 0.377 (0.276), Torino 0.188 → 0.247 (0.157), Marrakesh 0.411 → 0.502 (0.379), Kingston 0.480 → 0.514 (0.430), Sherbrooke 0.060 → 0.115 (0.072). 62 of 80 rows better, none worse; rows below Qiskit 19 → 4 (Kingston QV-8 by 0.001 in log10, Sherbrooke QV-16, GHZ-8, GHZ-16). Two-qubit gates against the moved output: 31 rows fewer (Fez Hamiltonian-8 322 → 184), 24 more (Sherbrooke QV-16 849 → 1161, kept for its estimate), 25 equal. Time summed over 16 circuits: Heron 7.8–9.4 → 39.4–44.8 s (~5×), Sherbrooke 72.4 → 112.7 s; Qiskit 0.6–0.7 s. Core untouched (`check.py` identical); Python 384 tests (24 new) |
 | 2026-12-27 | 0.4.32 | The compiled circuit moved to a machine's best qubits: `qevedo.compiler.qiskit.compile(circuit, backend, noise_aware=True)` (the default, when the target reports gate errors) moves QCC's output, gate for gate, to the qubits wired the same way where the product of 1 − error over its gates and readouts is highest; `qevedo/compiler/calibration.py` (`best_placement`: exact branch and bound, per-qubit and per-coupler costs, directions by cost, 200 000-step limit, kept only if strictly better) | `calibrated.py`, 16 measured circuits × 5 IBM snapshots, geometric mean of the estimated success, in place → moved (Qiskit level 3): Fez 0.138 → 0.318 (0.276), Torino 0.108 → 0.188 (0.157), Marrakesh 0.186 → 0.411 (0.379), Kingston 0.354 → 0.480 (0.430), Sherbrooke 0.054 → 0.060 (0.072). 72 of 80 rows better, none worse; equal to Qiskit's `VF2PostLayout` (strict direction) on every row; search 5–100 ms (median 10 ms), exact optimum on all 80 (checked against an unlimited search). Gate counts unchanged; `check.py` unchanged (the core is untouched) |
 | 2026-12-25 | 0.4.31 | Final measurements compiled apart: `final_measurements` / `measured_where_they_end` (`core/src/permutation.rs`) split off measurements that end their qubits and bits (and the barriers just before them); `compile_relabelling`, `compile_for_device` and the plugin's `compile` compile the rest and put each measurement back on the wire or physical qubit where its state ends (with `IfMeasured`, states move freely when every moved one is measured; else the body in place next to the whole circuit, cheaper kept). `keep="counts"` keeps 0.4.30's three candidates (core flag `whole`) | `measured.py` (every benchmark circuit with `measure_all`, 128 rows, all checked): summed CXs measured, before → after: all to all CX 2089 → 1922 (unmeasured 2006), CZ 2070 → 1915; chip CX 4190 → 4077, CZ 4253 → 4097 (= unmeasured, every row). Hamiltonian-8 all to all 189 → 101, chip 273 → 186. No QCC row gains a two-qubit gate; 8 gain single-qubit gates (up to 64, 4 of them with fewer 2q). As Qiskit's stage on the chip: CZ 4793 → 4757, CX 5090 → 5090, 2 rows worse (CZ QFT-8 93 → 98, Clifford+T-8 233 → 240). Unmeasured benchmarks unchanged (`check.py`, `paired.py`: 300 jobs, the same outputs, 0.966–1.045× the time per group) |
 | 2026-12-23 | 0.4.30 | `keep="state"` / `keep="counts"` (`CompileOptions.keep`, `qcc compile --keep`, the Qiskit bridge's `compile(..., keep=)`): `core/src/boundary.rs` rewrites the compiled circuit using that every qubit starts in \|0> (state preparation 1 CX, isometry 2 CXs, diagonals on \|0> dropped, wires left in \|0> tracked) and, for counts, ends measured (blocks up to a diagonal, 2 CXs; diagonals before measurement dropped); then the pipeline again on the same pairs. For counts, the Python side also compiles without the final measurements (in place and free to move) and keeps the cheapest | `ends.py`, random product inputs, summed CXs: all to all CX 2006 → 1952 (state) → 1844 (counts), CZ 1993 → 1937 → 1837; chip CX 4085 → 3980 → 3945, CZ 4091 → 3987 → 3969. Heisenberg-16 180 → 164 → 157; chip QV-8 111 → 100 (Qiskit 108), QV-16 735 → 701. No row with a CX more; 8 chip CX rows with up to 17 single-qubit gates more. As built (QFT and Heisenberg from \|0...0> are trivial): 0.691× / 0.651× summed all to all. Time 1.2–1.9× (state), 3.3–6.8× (counts). Default (`"unitary"`) unchanged: `check.py` identical |
@@ -223,6 +236,12 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 Don't retry these as they were tried. Each line says why. "Retry if" says
 what new fact would justify another attempt.
+
+**Regions of a calibrated machine (`calibration.py` `good_regions`, `qiskit.py`, 2026-12-29)**
+- **Regions alone, without the whole machine's compilation** (prototype scratch script, k = 1–6 regions of n, n + 2 or n + 4 qubits): rows worse than the 0.4.32 move (n + 2, k = 4: Fez 3 of 16, Kingston and Marrakesh 2, Torino and Sherbrooke 0; n, k = 4: Fez QFT-16 −0.575 → −0.662 in log10); the whole machine stays a candidate, so no row is worse. Retry if a predictor says when the whole machine cannot win.
+- **One size of region, k of them** (geometric means with the whole machine kept, Fez / Torino / Marrakesh / Kingston / Sherbrooke): n, k = 4: 0.362 / 0.244 / 0.500 / 0.520 / 0.120; n + 2, k = 1: 0.372 / 0.237 / 0.496 / 0.508 / 0.096; n + 2, k = 2: 0.375 / 0.239 / 0.502 / 0.512 / 0.109; n + 2, k = 4: 0.377 / 0.243 / 0.510 / 0.517 / 0.121; n + 2, k = 6: 0.381 / 0.247 / 0.512 / 0.520 / 0.134; n + 4, k = 6: 0.372 / 0.250 / 0.507 / 0.515 / 0.137. Shipped: one region each of n, n + 2, n + 4 (3 compilations more: 0.377 / 0.247 / 0.502 / 0.514 / 0.115), about the n + 2, k = 4 sums for one compilation less. k = 6 is 1–2% better on four snapshots for twice the regions' time; the second region of a size adds less than the first of another size (n + 0/2 + 2/2 0.378 / 0.242 / 0.503 / 0.517 on Heron).
+- **Coupler weight 1 or 8 instead of 3** (the coupler's cost against the qubit's when growing a region; Torino / Sherbrooke / Fez): 1: 0.246 / 0.116 / 0.362; 8: 0.244 / 0.115 / 0.376; 3: 0.247 / 0.115 / 0.377. Flat; kept 3. Retry if the weight follows the circuit's two-qubit gates per qubit.
+- **Mutation that survived, and why**: dropping the `isfinite(link)` check in `good_regions` changes nothing (an infinite coupler gives an infinite offer, which never beats the `inf` default), so the check is defensive only; the other three mutations (regions never tried, the worse candidate kept, regions grown from the costliest qubit) fail 2 tests each.
 
 **Measurements compiled apart (`permutation.rs`, `native.py`, 2026-12-25)**
 - **The 2026-12-22 baseline, VF2PostLayout with `strict_direction=False`** (2026-12-27, ruled out as a comparison): `noise_layout.py` moved QCC's output with it and read Fez 0.280, Torino 0.135 (5 of 16 rows worse than in place); with `strict_direction=True` (the setting for a target whose gates have directions, and the score Qiskit uses with exact gate counts) Qiskit 2.6.0's pass reaches the exact optimum on all 80 rows of `calibrated.py`. The exact search's gain is over QCC in place, not over a well-set VF2PostLayout. `benchmarks/ideas/noise_layout.py` and its CSV are left as the prototype; `calibrated.py` replaces them for numbers.
@@ -420,8 +439,10 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 
 ## Considered, not tried
 
+- **External research, 2026-12-29** (two searches). Variation-aware qubit allocation (Tannu and Qureshi, ASPLOS 2019, arXiv:1805.10224: compile onto the strongest subgraph) and noise-aware matching (Ji, Brandhofer and Polian, arXiv:2207.08205: up to N subgraphs, the best kept) are what shipped. Noise-adaptive mappings by an SMT/greedy solver (Murali et al., ASPLOS 2019, arXiv:1901.11054) need the circuit small; TRAM (arXiv:2511.16051, T2-aware partitions and SWAP scheduling, 3.6% over SABRE in simulation only): idle errors, not in our score yet (Next 20 c). mapomatic (arXiv:2209.15512) is the move of 0.4.32.
+- **Region compilations in parallel threads** (2026-12-29): the core already spreads one compilation over the cores (`parallel.rs`), so 4 compilations in threads on 4 vCPUs would gain little; not tried. **Fewer regions by default** (`regions=1`: about half the gain for a third of the added time): left to the user.
 - **The placement search in the Rust core** (2026-12-27): `best_placement` in Python finishes every benchmark row in at most 0.1 s (0.4 s at the 64-qubit limit); a Rust port would only pay for circuits past ~60 qubits (Next 20 d). Calling Qiskit's `VF2PostLayout` from the bridge instead: same scores here, but it averages per-qubit errors in other modes, has a call limit of its own and no never-worse guarantee; the exact search is 200 lines with no new dependency.
-- **Errors in the layout before routing** (2026-12-27): the larger remaining gain on directed machines (Next 20 a); not started this run because it changes the core's layout and every chip benchmark, more than one run's worth with the checks it needs.
+- **Errors in the layout before routing** (2026-12-27): the larger remaining gain on directed machines (Next 20 a); not started this run because it changes the core's layout and every chip benchmark, more than one run's worth with the checks it needs. (2026-12-29: the bridge's regions now take most of that gain from outside the core; inside it is still open.)
 - **External research skipped** (2026-12-25). This run took Next 0 (a measured, exact weakness affecting every circuit that runs on a machine); no new paper was read.
 - **The plugin compiling measured circuits both whole and apart** (2026-12-25): would remove the two worse plugin rows of `measured.py` (CZ QFT-8 98 against 93, Clifford+T-8 240 against 233) at twice the stage's time on every measured circuit, for a net that already favours the split (CZ 4793 → 4757 summed); not tried (Next 0b).
 - **The split only where the circuit is of Pauli exponentials** (2026-12-25): the Hamiltonians gain most, but the chip adders and Clifford+T gain too (CZ adder-16 139 → 119), and the split never cost a two-qubit gate on QCC's own rows; not pursued.
@@ -490,6 +511,8 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 
 ## Method lessons
 
+- **Prototype a Python-side idea against the real bridge before changing it** (2026-12-29): a scratch script that called the bridge's private helpers (`_connected_part`, `_best_qubits`, `_gate_cost`) and printed every candidate's cost as JSON lines let the region counts, sizes and weights be compared offline from two runs, without rerunning compilations. A first version failed on Sherbrooke, whose broken couplers make `_connected_part` return a smaller part than the device: always compile for the part.
+- **Run timed benchmarks alone** (2026-12-29): variants ran two at a time for their estimates (which do not depend on time), but the recorded `calibrated.csv` came from a run with nothing else on the machine; pytest waited for it.
 - **A release can need every retry** (2026-12-27): 0.4.32's macOS x86_64 wheel job got no runner on three attempts; the fourth (the last `retry-release.yml` allows) published, about 85 minutes after the push. Wait for attempt 4 before reporting a release as failed.
 - **Undo a mutation from a backup, not with git** (2026-12-27): `git checkout <file>` after a mutation check put back the committed file and dropped the whole uncommitted change to it (`qiskit.py`); copy the file to scratch before mutating and copy it back. A benchmark already running keeps the module it imported, so its results were unaffected.
 - **Check a competitor's pass at the right setting before calling a gain** (2026-12-27): the prototype's VF2PostLayout ran with `strict_direction=False` and looked 12% worse than the exact search on Fez; at `strict_direction=True` it was equal on every row.

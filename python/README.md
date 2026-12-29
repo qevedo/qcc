@@ -178,8 +178,13 @@ When the backend reports gate errors, the compiled circuit is then moved,
 gate for gate, to the qubits wired the same way where its estimated
 success (the product of 1 − error over its gates and readouts; idle errors
 are not in it) is highest, by an exact search (`qevedo.compiler.calibration`,
-since 0.4.32); the gate counts do not change, and `noise_aware=False`
-keeps the circuit where QCC's layout put it. `device_from_backend` gives the backend as a `DeviceSpec`, and
+since 0.4.32). Since 0.4.33 the circuit is also compiled for the machine's
+best regions (connected sets of good qubits and couplers with as many
+qubits as the circuit, and 2 and 4 more), each result moved the same way,
+and the one most likely to succeed is kept; this takes about five times
+as long on IBM's Heron snapshots. `regions=0` compiles for the whole
+machine only (the counts then do not change with the move), and
+`noise_aware=False` keeps the circuit where QCC's layout put it. `device_from_backend` gives the backend as a `DeviceSpec`, and
 `from_qiskit` and `to_qiskit` convert circuits.
 
 Machines whose only single-qubit gate is a phased X rotation, `r(θ, φ)`

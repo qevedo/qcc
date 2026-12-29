@@ -42,7 +42,7 @@ from qiskit.circuit import (
 from qiskit.circuit.library import get_standard_gate_name_mapping
 from qiskit.transpiler import Layout, Target, TranspileLayout
 
-from qevedo.compiler.calibration import best_placement
+from qevedo.compiler.calibration import best_placement, good_regions, placement_cost
 from qevedo.compiler.compiler import CompileOptions, compile_circuit
 from qevedo.compiler.device import DeviceSpec
 from qevedo.compiler.devices import get_device
@@ -66,6 +66,14 @@ _NATIVE_2Q = {"cx", "cz", "cy", "ch", "ecr", "rxx", "ryy", "rzz", "rzx", "iswap"
 _QREG, _CREG = "q", "c"
 # How deep a gate's definition may nest before we call it a cycle.
 _MAX_DEPTH = 64
+# Regions of a calibrated machine the circuit is also compiled for, by how
+# many qubits more than the circuit's each has: the best region of each
+# size (see `_compiled_where_best`). Measured in
+# benchmarks/compilation/calibrated.py.
+_REGION_SPARES = (0, 2, 4)
+# Single-qubit gates that take time on the machine (Z rotations are frames):
+# the ones that price a qubit when regions are chosen.
+_PHYSICAL_1Q = {"sx", "x", "rx", "ry", "r", "u3", "u"}
 
 
 def from_qiskit(circuit: QuantumCircuit) -> Circuit:
@@ -251,6 +259,7 @@ def compile(
     relabel_outputs: bool = False,
     keep: str = "unitary",
     noise_aware: bool = True,
+    regions: int | None = None,
 ) -> QuantumCircuit:
     """Compile a Qiskit circuit for a machine with QCC: lowering to its
     gates, layout, routing and optimization.
@@ -274,8 +283,16 @@ def compile(
     to the machine's qubits wired the same way where its estimated success
     (the product of ``1 - error`` over its gates and readouts, idle errors
     left out) is highest; it stays where it is unless that is strictly
-    better (:func:`qevedo.compiler.calibration.best_placement`). The gate
-    counts do not change.
+    better (:func:`qevedo.compiler.calibration.best_placement`). Before
+    that, the circuit is also compiled for a few regions of the machine
+    with good qubits and couplers (:func:`qevedo.compiler.calibration.good_regions`):
+    the best region with as many qubits as the circuit, and with 2 and 4
+    more. Each result is moved to its best qubits in the same way, and
+    the one with the highest estimated success is kept, the whole
+    machine's on a tie. A region's result can have other gate counts than
+    the whole machine's; it is kept only when its estimate is better.
+    ``regions`` limits how many regions are tried (``0``: the whole
+    machine only, moved gate for gate; ``None``: all of them).
     """
     calibration = _calibration(target) if noise_aware else None
     device = _resolve(target)
@@ -291,9 +308,13 @@ def compile(
             f"the circuit has {circuit.num_qubits} qubits and the largest connected part "
             f"of {device.name} has {part.qubits}"
         )
-    compiled = compile_circuit(
-        from_qiskit(circuit), CompileOptions(device=part, relabel_outputs=relabel_outputs, keep=keep)
-    )
+    options = CompileOptions(device=part, relabel_outputs=relabel_outputs, keep=keep)
+    if calibration is not None and part.topology != "all_to_all":
+        compiled, physical = _compiled_where_best(
+            circuit, options, device, physical, calibration, regions
+        )
+    else:
+        compiled = compile_circuit(from_qiskit(circuit), options)
     gates = get_standard_gate_name_mapping()
     routed = bool(compiled.initial_layout)
     if routed:
@@ -306,8 +327,6 @@ def compile(
     else:
         out = circuit.copy_empty_like()
     out.global_phase = 0
-    if routed and calibration is not None:
-        physical = _best_qubits(compiled, physical, device, calibration)
     for inst in compiled.instructions:
         out.append(
             _operation(inst.name, inst.params, len(inst.qubits), gates),
@@ -318,6 +337,87 @@ def compile(
     if layout is not None:
         out._layout = layout
     return out
+
+
+def _compiled_where_best(
+    circuit: QuantumCircuit,
+    options: CompileOptions,
+    device: DeviceSpec,
+    physical: list[int],
+    target: Target,
+    regions: int | None,
+) -> tuple[Circuit, list[int]]:
+    """The circuit compiled for the connected part of the machine whose
+    qubits ``physical`` lists, and for its best regions, each moved to the
+    machine's best qubits for its gates: the one with the highest
+    estimated success, with the machine qubit for each of its qubits. The
+    whole part wins ties, so with no better region the result is the
+    one of 0.4.32."""
+    cost = _gate_cost(target)
+
+    def placed(compiled: Circuit, qubits: list[int]) -> tuple[float, list[int]]:
+        if not compiled.initial_layout:
+            return math.inf, qubits
+        moved = _best_qubits(compiled, qubits, device, target)
+        gates = [
+            (inst.name, tuple(moved[q.index] for q in inst.qubits))
+            for inst in compiled.instructions
+            if inst.name != "barrier"
+        ]
+        return placement_cost(gates, cost), moved
+
+    compiled = compile_circuit(from_qiskit(circuit), options)
+    best_cost, best_physical = placed(compiled, physical)
+    best = compiled
+    n = circuit.num_qubits
+    if n < 2 or regions == 0 or not math.isfinite(best_cost):
+        return best, best_physical
+    for qubits in _regions(device, physical, target, n, regions):
+        small = {p: i for i, p in enumerate(qubits)}
+        edges = [(small[a], small[b]) for a, b in device.edges if a in small and b in small]
+        sub = dataclasses.replace(device, qubits=len(qubits), edges=edges)
+        candidate = compile_circuit(from_qiskit(circuit), dataclasses.replace(options, device=sub))
+        candidate_cost, candidate_physical = placed(candidate, qubits)
+        if candidate_cost < best_cost:
+            best, best_cost, best_physical = candidate, candidate_cost, candidate_physical
+    return best, best_physical
+
+
+def _regions(
+    device: DeviceSpec, physical: list[int], target: Target, n: int, limit: int | None
+) -> list[list[int]]:
+    """The regions of the machine's connected part (the qubits
+    ``physical`` lists) a circuit of ``n`` qubits is also compiled for:
+    the best of each size in `_REGION_SPARES`, smaller than the part,
+    distinct, at most ``limit`` of them."""
+    cost = _gate_cost(target)
+    inside = set(physical)
+    one = [name for name in target.operation_names if name in _PHYSICAL_1Q]
+    two = [name for name in target.operation_names if name in _NATIVE_2Q]
+    qubit_cost = {}
+    for p in physical:
+        singles = [cost(name, (p,)) for name in one]
+        typical = sum(singles) / len(singles) if singles else 0.0
+        qubit_cost[p] = typical + (cost("measure", (p,)) if "measure" in target.operation_names else 0.0)
+    neighbours: dict[int, set[int]] = {p: set() for p in physical}
+    coupler_cost: dict[frozenset[int], float] = {}
+    for a, b in device.edges:
+        if a in inside and b in inside:
+            neighbours[a].add(b)
+            neighbours[b].add(a)
+            key = frozenset((a, b))
+            best = min((min(cost(g, (a, b)), cost(g, (b, a))) for g in two), default=math.inf)
+            coupler_cost[key] = min(best, coupler_cost.get(key, math.inf))
+    chosen: list[list[int]] = []
+    for spare in _REGION_SPARES:
+        size = n + spare
+        if size >= len(physical) or (limit is not None and len(chosen) >= limit):
+            break
+        for region in good_regions(neighbours, qubit_cost, coupler_cost, size, 2):
+            if region not in chosen:
+                chosen.append(region)
+                break
+    return chosen
 
 
 def _calibration(target) -> Target | None:

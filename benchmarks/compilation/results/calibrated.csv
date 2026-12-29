@@ -1,321 +1,401 @@
 backend,family,qubits,compiler,two_qubit_gates,log10_success,seconds,place_seconds,verified
-FakeFez,qft,8,qcc in place,82,-0.2208,0.1124,,
-FakeFez,qft,8,qcc,82,-0.1373,0.1152,0.0069,True
+FakeFez,qft,8,qcc in place,82,-0.2208,0.1383,,
+FakeFez,qft,8,qcc moved,82,-0.1373,0.143,0.0079,True
+FakeFez,qft,8,qcc,77,-0.1342,1.0773,0.0351,True
 FakeFez,qft,8,qcc+vf2post,82,-0.1373,,,
-FakeFez,qft,8,qiskit,89,-0.1494,0.0236,,
-FakeFez,qft,16,qcc in place,352,-0.7497,0.4035,,
-FakeFez,qft,16,qcc,352,-0.5751,0.4141,0.0173,True
+FakeFez,qft,8,qiskit,89,-0.1494,0.0702,,
+FakeFez,qft,16,qcc in place,352,-0.7497,0.4854,,
+FakeFez,qft,16,qcc moved,352,-0.5751,0.5184,0.0178,True
+FakeFez,qft,16,qcc,352,-0.5751,2.9698,0.1725,True
 FakeFez,qft,16,qcc+vf2post,352,-0.5751,,,
-FakeFez,qft,16,qiskit,376,-0.6285,0.0551,,
-FakeFez,qaoa,8,qcc in place,97,-0.2086,0.0905,,
-FakeFez,qaoa,8,qcc,97,-0.1627,0.1012,0.0085,True
+FakeFez,qft,16,qiskit,376,-0.6285,0.0677,,
+FakeFez,qaoa,8,qcc in place,97,-0.2086,0.1,,
+FakeFez,qaoa,8,qcc moved,97,-0.1627,0.1233,0.0076,True
+FakeFez,qaoa,8,qcc,86,-0.1484,0.7214,0.034,True
 FakeFez,qaoa,8,qcc+vf2post,97,-0.1627,,,
-FakeFez,qaoa,8,qiskit,99,-0.168,0.0196,,
-FakeFez,qaoa,16,qcc in place,203,-0.8263,0.1839,,
-FakeFez,qaoa,16,qcc,203,-0.3827,0.2026,0.0189,True
+FakeFez,qaoa,8,qiskit,99,-0.168,0.0239,,
+FakeFez,qaoa,16,qcc in place,203,-0.8263,0.2454,,
+FakeFez,qaoa,16,qcc moved,203,-0.3827,0.2435,0.023,True
+FakeFez,qaoa,16,qcc,197,-0.3481,1.2234,0.0786,True
 FakeFez,qaoa,16,qcc+vf2post,203,-0.3827,,,
-FakeFez,qaoa,16,qiskit,217,-0.4588,0.0415,,
-FakeFez,quantum_volume,8,qcc in place,111,-0.3195,0.1229,,
-FakeFez,quantum_volume,8,qcc,111,-0.1937,0.1277,0.0078,True
+FakeFez,qaoa,16,qiskit,217,-0.4588,0.0461,,
+FakeFez,quantum_volume,8,qcc in place,111,-0.3195,0.15,,
+FakeFez,quantum_volume,8,qcc moved,111,-0.1937,0.1591,0.0081,True
+FakeFez,quantum_volume,8,qcc,111,-0.1934,0.8019,0.0337,True
 FakeFez,quantum_volume,8,qcc+vf2post,111,-0.1937,,,
-FakeFez,quantum_volume,8,qiskit,111,-0.1979,0.0203,,
-FakeFez,quantum_volume,16,qcc in place,879,-3.8322,1.1627,,
-FakeFez,quantum_volume,16,qcc,879,-1.433,1.2093,0.0217,True
+FakeFez,quantum_volume,8,qiskit,111,-0.1979,0.027,,
+FakeFez,quantum_volume,16,qcc in place,879,-3.8322,1.2364,,
+FakeFez,quantum_volume,16,qcc moved,879,-1.433,1.3514,0.0177,True
+FakeFez,quantum_volume,16,qcc,825,-1.3556,5.7745,0.0792,True
 FakeFez,quantum_volume,16,qcc+vf2post,879,-1.433,,,
-FakeFez,quantum_volume,16,qiskit,852,-1.5476,0.0803,,
-FakeFez,ghz,8,qcc in place,7,-0.0561,0.0053,,
-FakeFez,ghz,8,qcc,7,-0.0305,0.0114,0.0066,True
+FakeFez,quantum_volume,16,qiskit,852,-1.5476,0.0783,,
+FakeFez,ghz,8,qcc in place,7,-0.0561,0.0048,,
+FakeFez,ghz,8,qcc moved,7,-0.0305,0.0111,0.0067,True
+FakeFez,ghz,8,qcc,7,-0.0305,0.0569,0.03,True
 FakeFez,ghz,8,qcc+vf2post,7,-0.0305,,,
-FakeFez,ghz,8,qiskit,7,-0.0305,0.0128,,
-FakeFez,ghz,16,qcc in place,15,-0.1135,0.0127,,
-FakeFez,ghz,16,qcc,15,-0.072,0.0254,0.0184,True
+FakeFez,ghz,8,qiskit,7,-0.0305,0.0159,,
+FakeFez,ghz,16,qcc in place,15,-0.1135,0.0177,,
+FakeFez,ghz,16,qcc moved,15,-0.072,0.0324,0.0192,True
+FakeFez,ghz,16,qcc,15,-0.072,0.1501,0.0757,True
 FakeFez,ghz,16,qcc+vf2post,15,-0.072,,,
-FakeFez,ghz,16,qiskit,15,-0.072,0.0314,,
-FakeFez,heisenberg,8,qcc in place,84,-0.2861,0.1094,,
-FakeFez,heisenberg,8,qcc,84,-0.1459,0.0841,0.0086,True
+FakeFez,ghz,16,qiskit,15,-0.072,0.0206,,
+FakeFez,heisenberg,8,qcc in place,84,-0.2861,0.1115,,
+FakeFez,heisenberg,8,qcc moved,84,-0.1459,0.0868,0.0084,True
+FakeFez,heisenberg,8,qcc,84,-0.1459,0.7288,0.0356,True
 FakeFez,heisenberg,8,qcc+vf2post,84,-0.1459,,,
-FakeFez,heisenberg,8,qiskit,84,-0.1486,0.0173,,
-FakeFez,heisenberg,16,qcc in place,180,-0.5196,0.1131,,
-FakeFez,heisenberg,16,qcc,180,-0.3401,0.1266,0.0146,True
+FakeFez,heisenberg,8,qiskit,84,-0.1486,0.0178,,
+FakeFez,heisenberg,16,qcc in place,180,-0.5196,0.1226,,
+FakeFez,heisenberg,16,qcc moved,180,-0.3401,0.1383,0.0191,True
+FakeFez,heisenberg,16,qcc,180,-0.3401,1.3491,0.0796,True
 FakeFez,heisenberg,16,qcc+vf2post,180,-0.3401,,,
-FakeFez,heisenberg,16,qiskit,180,-0.3449,0.0352,,
-FakeFez,adder,8,qcc in place,54,-0.1335,0.0491,,
-FakeFez,adder,8,qcc,54,-0.104,0.0534,0.0086,True
+FakeFez,heisenberg,16,qiskit,180,-0.3449,0.0317,,
+FakeFez,adder,8,qcc in place,54,-0.1335,0.0475,,
+FakeFez,adder,8,qcc moved,54,-0.104,0.0556,0.0088,True
+FakeFez,adder,8,qcc,43,-0.0828,0.3066,0.0323,True
 FakeFez,adder,8,qcc+vf2post,54,-0.104,,,
-FakeFez,adder,8,qiskit,70,-0.1263,0.0243,,
-FakeFez,adder,16,qcc in place,158,-0.4432,0.1573,,
-FakeFez,adder,16,qcc,158,-0.3034,0.1363,0.018,True
+FakeFez,adder,8,qiskit,70,-0.1263,0.0202,,
+FakeFez,adder,16,qcc in place,158,-0.4432,0.1624,,
+FakeFez,adder,16,qcc moved,158,-0.3034,0.1376,0.0177,True
+FakeFez,adder,16,qcc,112,-0.2223,0.6117,0.0705,True
 FakeFez,adder,16,qcc+vf2post,158,-0.3034,,,
-FakeFez,adder,16,qiskit,166,-0.3121,0.0402,,
-FakeFez,clifford_t,8,qcc in place,228,-0.8129,0.2716,,
-FakeFez,clifford_t,8,qcc,228,-0.3491,0.2768,0.0069,True
+FakeFez,adder,16,qiskit,166,-0.3121,0.0338,,
+FakeFez,clifford_t,8,qcc in place,228,-0.8129,0.264,,
+FakeFez,clifford_t,8,qcc moved,228,-0.3491,0.2632,0.0084,True
+FakeFez,clifford_t,8,qcc,160,-0.2558,1.4432,0.0317,True
 FakeFez,clifford_t,8,qcc+vf2post,228,-0.3491,,,
-FakeFez,clifford_t,8,qiskit,251,-0.3844,0.0344,,
-FakeFez,clifford_t,16,qcc in place,719,-1.2878,0.7953,,
-FakeFez,clifford_t,16,qcc,719,-1.1219,0.8669,0.0207,True
+FakeFez,clifford_t,8,qiskit,251,-0.3844,0.0298,,
+FakeFez,clifford_t,16,qcc in place,719,-1.2878,0.8393,,
+FakeFez,clifford_t,16,qcc moved,719,-1.1219,0.8799,0.0209,True
+FakeFez,clifford_t,16,qcc,658,-1.0352,4.5099,0.0789,True
 FakeFez,clifford_t,16,qcc+vf2post,719,-1.1219,,,
-FakeFez,clifford_t,16,qiskit,797,-1.3007,0.0677,,
-FakeFez,hamiltonian,8,qcc in place,322,-0.7108,0.6685,,
-FakeFez,hamiltonian,8,qcc,322,-0.4838,0.659,0.0097,True
+FakeFez,clifford_t,16,qiskit,797,-1.3007,0.091,,
+FakeFez,hamiltonian,8,qcc in place,322,-0.7108,0.6783,,
+FakeFez,hamiltonian,8,qcc moved,322,-0.4838,0.6826,0.0078,True
+FakeFez,hamiltonian,8,qcc,184,-0.2805,2.655,0.0368,True
 FakeFez,hamiltonian,8,qcc+vf2post,322,-0.4838,,,
-FakeFez,hamiltonian,8,qiskit,440,-0.6528,0.0324,,
-FakeFez,hamiltonian,16,qcc in place,1334,-3.2208,3.0132,,
-FakeFez,hamiltonian,16,qcc,1334,-2.1319,2.9779,0.0237,True
+FakeFez,hamiltonian,8,qiskit,440,-0.6528,0.0332,,
+FakeFez,hamiltonian,16,qcc in place,1334,-3.2208,3.0351,,
+FakeFez,hamiltonian,16,qcc moved,1334,-2.1319,3.2649,0.0294,True
+FakeFez,hamiltonian,16,qcc,1013,-1.5545,15.0342,0.0936,True
 FakeFez,hamiltonian,16,qcc+vf2post,1334,-2.1319,,,
-FakeFez,hamiltonian,16,qiskit,1556,-2.413,0.0663,,
-FakeTorino,qft,8,qcc in place,81,-0.3492,0.1237,,
-FakeTorino,qft,8,qcc,81,-0.2057,0.1315,0.0079,True
+FakeFez,hamiltonian,16,qiskit,1556,-2.413,0.0815,,
+FakeTorino,qft,8,qcc in place,81,-0.3492,0.1423,,
+FakeTorino,qft,8,qcc moved,81,-0.2057,0.1498,0.0069,True
+FakeTorino,qft,8,qcc,69,-0.1844,1.0263,0.0308,True
 FakeTorino,qft,8,qcc+vf2post,81,-0.2057,,,
-FakeTorino,qft,8,qiskit,100,-0.248,0.0221,,
-FakeTorino,qft,16,qcc in place,358,-1.0481,0.3034,,
-FakeTorino,qft,16,qcc,358,-0.7797,0.3303,0.0215,True
+FakeTorino,qft,8,qiskit,100,-0.248,0.0219,,
+FakeTorino,qft,16,qcc in place,358,-1.0481,0.3277,,
+FakeTorino,qft,16,qcc moved,358,-0.7797,0.4325,0.0216,True
+FakeTorino,qft,16,qcc,350,-0.7537,2.5269,0.0847,True
 FakeTorino,qft,16,qcc+vf2post,358,-0.7797,,,
-FakeTorino,qft,16,qiskit,440,-0.9576,0.0435,,
-FakeTorino,qaoa,8,qcc in place,89,-0.4392,0.1078,,
-FakeTorino,qaoa,8,qcc,89,-0.2493,0.099,0.0064,True
+FakeTorino,qft,16,qiskit,440,-0.9576,0.0429,,
+FakeTorino,qaoa,8,qcc in place,89,-0.4392,0.1096,,
+FakeTorino,qaoa,8,qcc moved,89,-0.2493,0.1206,0.0074,True
+FakeTorino,qaoa,8,qcc,91,-0.2227,0.6082,0.0281,True
 FakeTorino,qaoa,8,qcc+vf2post,89,-0.2493,,,
-FakeTorino,qaoa,8,qiskit,101,-0.2414,0.0193,,
-FakeTorino,qaoa,16,qcc in place,208,-0.9782,0.2197,,
-FakeTorino,qaoa,16,qcc,208,-0.6058,0.3162,0.0248,True
+FakeTorino,qaoa,8,qiskit,101,-0.2414,0.0209,,
+FakeTorino,qaoa,16,qcc in place,208,-0.9782,0.2444,,
+FakeTorino,qaoa,16,qcc moved,208,-0.6058,0.2619,0.0273,True
+FakeTorino,qaoa,16,qcc,227,-0.5825,1.3557,0.1081,True
 FakeTorino,qaoa,16,qcc+vf2post,208,-0.6058,,,
-FakeTorino,qaoa,16,qiskit,217,-0.6575,0.0297,,
-FakeTorino,quantum_volume,8,qcc in place,111,-0.439,0.1615,,
-FakeTorino,quantum_volume,8,qcc,111,-0.2752,0.1648,0.0074,True
+FakeTorino,qaoa,16,qiskit,217,-0.6575,0.0324,,
+FakeTorino,quantum_volume,8,qcc in place,111,-0.439,0.2277,,
+FakeTorino,quantum_volume,8,qcc moved,111,-0.2752,0.2163,0.0121,True
+FakeTorino,quantum_volume,8,qcc,114,-0.2743,0.9662,0.0413,True
 FakeTorino,quantum_volume,8,qcc+vf2post,111,-0.2752,,,
-FakeTorino,quantum_volume,8,qiskit,117,-0.276,0.0201,,
-FakeTorino,quantum_volume,16,qcc in place,846,-2.9584,1.0884,,
-FakeTorino,quantum_volume,16,qcc,846,-2.0378,1.1092,0.0171,True
+FakeTorino,quantum_volume,8,qiskit,117,-0.276,0.0253,,
+FakeTorino,quantum_volume,16,qcc in place,846,-2.9584,1.5666,,
+FakeTorino,quantum_volume,16,qcc moved,846,-2.0378,1.511,0.0354,True
+FakeTorino,quantum_volume,16,qcc,996,-1.9916,6.9728,0.075,True
 FakeTorino,quantum_volume,16,qcc+vf2post,846,-2.0378,,,
-FakeTorino,quantum_volume,16,qiskit,876,-2.0688,0.0628,,
-FakeTorino,ghz,8,qcc in place,7,-0.1769,0.0045,,
-FakeTorino,ghz,8,qcc,7,-0.0711,0.0097,0.0053,True
+FakeTorino,quantum_volume,16,qiskit,876,-2.0688,0.0661,,
+FakeTorino,ghz,8,qcc in place,7,-0.1769,0.0044,,
+FakeTorino,ghz,8,qcc moved,7,-0.0711,0.0096,0.0053,True
+FakeTorino,ghz,8,qcc,7,-0.0711,0.0446,0.0222,True
 FakeTorino,ghz,8,qcc+vf2post,7,-0.0711,,,
-FakeTorino,ghz,8,qiskit,7,-0.0711,0.0131,,
-FakeTorino,ghz,16,qcc in place,15,-0.3404,0.0115,,
-FakeTorino,ghz,16,qcc,15,-0.1741,0.0256,0.0151,True
+FakeTorino,ghz,8,qiskit,7,-0.0711,0.0132,,
+FakeTorino,ghz,16,qcc in place,15,-0.3404,0.0131,,
+FakeTorino,ghz,16,qcc moved,15,-0.1741,0.0265,0.0156,True
+FakeTorino,ghz,16,qcc,17,-0.154,0.1248,0.0567,True
 FakeTorino,ghz,16,qcc+vf2post,15,-0.1741,,,
-FakeTorino,ghz,16,qiskit,15,-0.1741,0.0172,,
-FakeTorino,heisenberg,8,qcc in place,84,-0.3408,0.1103,,
-FakeTorino,heisenberg,8,qcc,84,-0.22,0.0873,0.0078,True
+FakeTorino,ghz,16,qiskit,15,-0.1741,0.0392,,
+FakeTorino,heisenberg,8,qcc in place,84,-0.3408,0.1046,,
+FakeTorino,heisenberg,8,qcc moved,84,-0.22,0.0843,0.0082,True
+FakeTorino,heisenberg,8,qcc,84,-0.22,0.8364,0.0323,True
 FakeTorino,heisenberg,8,qcc+vf2post,84,-0.22,,,
-FakeTorino,heisenberg,8,qiskit,84,-0.2227,0.0214,,
-FakeTorino,heisenberg,16,qcc in place,180,-0.7187,0.1205,,
-FakeTorino,heisenberg,16,qcc,180,-0.5034,0.1351,0.0173,True
+FakeTorino,heisenberg,8,qiskit,84,-0.2227,0.0175,,
+FakeTorino,heisenberg,16,qcc in place,180,-0.7187,0.127,,
+FakeTorino,heisenberg,16,qcc moved,180,-0.5034,0.1445,0.0181,True
+FakeTorino,heisenberg,16,qcc,192,-0.4982,1.5735,0.0882,True
 FakeTorino,heisenberg,16,qcc+vf2post,180,-0.5034,,,
-FakeTorino,heisenberg,16,qiskit,180,-0.5086,0.0282,,
-FakeTorino,adder,8,qcc in place,53,-0.2827,0.0512,,
-FakeTorino,adder,8,qcc,53,-0.1595,0.0567,0.0071,True
+FakeTorino,heisenberg,16,qiskit,180,-0.5086,0.0347,,
+FakeTorino,adder,8,qcc in place,53,-0.2827,0.0569,,
+FakeTorino,adder,8,qcc moved,53,-0.1595,0.064,0.0068,True
+FakeTorino,adder,8,qcc,45,-0.1417,0.4049,0.0292,True
 FakeTorino,adder,8,qcc+vf2post,53,-0.1595,,,
-FakeTorino,adder,8,qiskit,70,-0.1878,0.0174,,
-FakeTorino,adder,16,qcc in place,155,-0.6557,0.1885,,
-FakeTorino,adder,16,qcc,155,-0.4542,0.1644,0.0205,True
+FakeTorino,adder,8,qiskit,70,-0.1878,0.0225,,
+FakeTorino,adder,16,qcc in place,155,-0.6557,0.211,,
+FakeTorino,adder,16,qcc moved,155,-0.4542,0.1828,0.022,True
+FakeTorino,adder,16,qcc,116,-0.3698,0.7136,0.0937,True
 FakeTorino,adder,16,qcc+vf2post,155,-0.4542,,,
-FakeTorino,adder,16,qiskit,166,-0.4679,0.0292,,
-FakeTorino,clifford_t,8,qcc in place,251,-0.6662,0.3125,,
-FakeTorino,clifford_t,8,qcc,251,-0.5145,0.2998,0.0086,True
+FakeTorino,adder,16,qiskit,166,-0.4679,0.0331,,
+FakeTorino,clifford_t,8,qcc in place,251,-0.6662,0.2964,,
+FakeTorino,clifford_t,8,qcc moved,251,-0.5145,0.3315,0.0086,True
+FakeTorino,clifford_t,8,qcc,168,-0.3428,1.5252,0.0296,True
 FakeTorino,clifford_t,8,qcc+vf2post,251,-0.5145,,,
-FakeTorino,clifford_t,8,qiskit,249,-0.512,0.101,,
-FakeTorino,clifford_t,16,qcc in place,713,-1.9163,1.1092,,
-FakeTorino,clifford_t,16,qcc,713,-1.7032,1.5341,0.0202,True
+FakeTorino,clifford_t,8,qiskit,249,-0.512,0.0271,,
+FakeTorino,clifford_t,16,qcc in place,713,-1.9163,1.0312,,
+FakeTorino,clifford_t,16,qcc moved,713,-1.7032,1.049,0.0232,True
+FakeTorino,clifford_t,16,qcc,789,-1.5194,5.0454,0.1542,True
 FakeTorino,clifford_t,16,qcc+vf2post,713,-1.7032,,,
-FakeTorino,clifford_t,16,qiskit,821,-1.9058,0.0678,,
-FakeTorino,hamiltonian,8,qcc in place,317,-0.8141,0.7512,,
-FakeTorino,hamiltonian,8,qcc,317,-0.6231,0.7498,0.0073,True
+FakeTorino,clifford_t,16,qiskit,821,-1.9058,0.0915,,
+FakeTorino,hamiltonian,8,qcc in place,317,-0.8141,0.8326,,
+FakeTorino,hamiltonian,8,qcc moved,317,-0.6231,0.8422,0.0083,True
+FakeTorino,hamiltonian,8,qcc,179,-0.3591,3.2502,0.0319,True
 FakeTorino,hamiltonian,8,qcc+vf2post,317,-0.6231,,,
-FakeTorino,hamiltonian,8,qiskit,440,-0.8773,0.0368,,
-FakeTorino,hamiltonian,16,qcc in place,1384,-3.3121,2.6725,,
-FakeTorino,hamiltonian,16,qcc,1384,-3.043,2.8551,0.0187,True
+FakeTorino,hamiltonian,8,qiskit,440,-0.8773,0.0417,,
+FakeTorino,hamiltonian,16,qcc in place,1384,-3.3121,2.4821,,
+FakeTorino,hamiltonian,16,qcc moved,1384,-3.043,2.4079,0.0188,True
+FakeTorino,hamiltonian,16,qcc,1072,-2.0263,17.7952,0.0757,True
 FakeTorino,hamiltonian,16,qcc+vf2post,1384,-3.043,,,
-FakeTorino,hamiltonian,16,qiskit,1572,-3.4995,0.0669,,
-FakeMarrakesh,qft,8,qcc in place,83,-0.249,0.0953,,
-FakeMarrakesh,qft,8,qcc,83,-0.0743,0.1006,0.0068,True
+FakeTorino,hamiltonian,16,qiskit,1572,-3.4995,0.0819,,
+FakeMarrakesh,qft,8,qcc in place,83,-0.249,0.1127,,
+FakeMarrakesh,qft,8,qcc moved,83,-0.0743,0.1183,0.011,True
+FakeMarrakesh,qft,8,qcc,78,-0.0715,0.8436,0.0305,True
 FakeMarrakesh,qft,8,qcc+vf2post,83,-0.0743,,,
-FakeMarrakesh,qft,8,qiskit,89,-0.1,0.0256,,
-FakeMarrakesh,qft,16,qcc in place,357,-1.0249,0.3824,,
-FakeMarrakesh,qft,16,qcc,357,-0.3596,0.3847,0.0178,True
+FakeMarrakesh,qft,8,qiskit,89,-0.1,0.0235,,
+FakeMarrakesh,qft,16,qcc in place,357,-1.0249,0.4147,,
+FakeMarrakesh,qft,16,qcc moved,357,-0.3596,0.5206,0.0166,True
+FakeMarrakesh,qft,16,qcc,357,-0.3556,2.6904,0.0632,True
 FakeMarrakesh,qft,16,qcc+vf2post,357,-0.3596,,,
-FakeMarrakesh,qft,16,qiskit,376,-0.4117,0.0504,,
-FakeMarrakesh,qaoa,8,qcc in place,96,-0.2505,0.1256,,
-FakeMarrakesh,qaoa,8,qcc,96,-0.1139,0.1393,0.007,True
+FakeMarrakesh,qft,16,qiskit,376,-0.4117,0.052,,
+FakeMarrakesh,qaoa,8,qcc in place,96,-0.2505,0.1586,,
+FakeMarrakesh,qaoa,8,qcc moved,96,-0.1139,0.1593,0.0074,True
+FakeMarrakesh,qaoa,8,qcc,107,-0.0931,0.8455,0.0318,True
 FakeMarrakesh,qaoa,8,qcc+vf2post,96,-0.1139,,,
-FakeMarrakesh,qaoa,8,qiskit,99,-0.1585,0.0194,,
-FakeMarrakesh,qaoa,16,qcc in place,204,-0.5324,0.255,,
-FakeMarrakesh,qaoa,16,qcc,204,-0.2806,0.2773,0.0208,True
+FakeMarrakesh,qaoa,8,qiskit,99,-0.1585,0.0221,,
+FakeMarrakesh,qaoa,16,qcc in place,204,-0.5324,0.3006,,
+FakeMarrakesh,qaoa,16,qcc moved,204,-0.2806,0.3234,0.0214,True
+FakeMarrakesh,qaoa,16,qcc,234,-0.2642,1.6009,0.0666,True
 FakeMarrakesh,qaoa,16,qcc+vf2post,204,-0.2806,,,
-FakeMarrakesh,qaoa,16,qiskit,217,-0.3309,0.0372,,
-FakeMarrakesh,quantum_volume,8,qcc in place,111,-0.3333,0.1893,,
-FakeMarrakesh,quantum_volume,8,qcc,111,-0.1317,0.189,0.0073,True
+FakeMarrakesh,qaoa,16,qiskit,217,-0.3309,0.0343,,
+FakeMarrakesh,quantum_volume,8,qcc in place,111,-0.3333,0.2243,,
+FakeMarrakesh,quantum_volume,8,qcc moved,111,-0.1317,0.2127,0.0081,True
+FakeMarrakesh,quantum_volume,8,qcc,117,-0.1071,0.8848,0.0333,True
 FakeMarrakesh,quantum_volume,8,qcc+vf2post,111,-0.1317,,,
-FakeMarrakesh,quantum_volume,8,qiskit,111,-0.1797,0.0212,,
-FakeMarrakesh,quantum_volume,16,qcc in place,837,-2.0875,1.0661,,
-FakeMarrakesh,quantum_volume,16,qcc,837,-1.0426,1.354,0.1,True
+FakeMarrakesh,quantum_volume,8,qiskit,111,-0.1797,0.0262,,
+FakeMarrakesh,quantum_volume,16,qcc in place,837,-2.0875,1.3182,,
+FakeMarrakesh,quantum_volume,16,qcc moved,837,-1.0426,1.1656,0.0207,True
+FakeMarrakesh,quantum_volume,16,qcc,837,-1.0426,7.3107,0.0717,True
 FakeMarrakesh,quantum_volume,16,qcc+vf2post,837,-1.0426,,,
-FakeMarrakesh,quantum_volume,16,qiskit,852,-1.3752,0.169,,
-FakeMarrakesh,ghz,8,qcc in place,7,-0.0364,0.0043,,
-FakeMarrakesh,ghz,8,qcc,7,-0.0252,0.01,0.006,True
+FakeMarrakesh,quantum_volume,16,qiskit,852,-1.3752,0.0874,,
+FakeMarrakesh,ghz,8,qcc in place,7,-0.0364,0.0046,,
+FakeMarrakesh,ghz,8,qcc moved,7,-0.0252,0.011,0.0058,True
+FakeMarrakesh,ghz,8,qcc,7,-0.0252,0.0461,0.025,True
 FakeMarrakesh,ghz,8,qcc+vf2post,7,-0.0252,,,
-FakeMarrakesh,ghz,8,qiskit,7,-0.0252,0.0106,,
-FakeMarrakesh,ghz,16,qcc in place,15,-0.0664,0.0102,,
-FakeMarrakesh,ghz,16,qcc,15,-0.0571,0.0251,0.0131,True
+FakeMarrakesh,ghz,8,qiskit,7,-0.0252,0.0149,,
+FakeMarrakesh,ghz,16,qcc in place,15,-0.0664,0.0212,,
+FakeMarrakesh,ghz,16,qcc moved,15,-0.0571,0.0271,0.013,True
+FakeMarrakesh,ghz,16,qcc,15,-0.0571,0.1168,0.0556,True
 FakeMarrakesh,ghz,16,qcc+vf2post,15,-0.0571,,,
-FakeMarrakesh,ghz,16,qiskit,15,-0.0571,0.0321,,
-FakeMarrakesh,heisenberg,8,qcc in place,84,-0.1304,0.13,,
-FakeMarrakesh,heisenberg,8,qcc,84,-0.0814,0.1502,0.0105,True
+FakeMarrakesh,ghz,16,qiskit,15,-0.0571,0.0202,,
+FakeMarrakesh,heisenberg,8,qcc in place,84,-0.1304,0.12,,
+FakeMarrakesh,heisenberg,8,qcc moved,84,-0.0814,0.0913,0.008,True
+FakeMarrakesh,heisenberg,8,qcc,84,-0.0814,0.3691,0.0292,True
 FakeMarrakesh,heisenberg,8,qcc+vf2post,84,-0.0814,,,
-FakeMarrakesh,heisenberg,8,qiskit,84,-0.0827,0.0267,,
-FakeMarrakesh,heisenberg,16,qcc in place,180,-0.2464,0.1278,,
-FakeMarrakesh,heisenberg,16,qcc,180,-0.2231,0.1432,0.0145,True
+FakeMarrakesh,heisenberg,8,qiskit,84,-0.0827,0.0192,,
+FakeMarrakesh,heisenberg,16,qcc in place,180,-0.2464,0.1381,,
+FakeMarrakesh,heisenberg,16,qcc moved,180,-0.2231,0.1477,0.0145,True
+FakeMarrakesh,heisenberg,16,qcc,180,-0.2231,0.9363,0.0662,True
 FakeMarrakesh,heisenberg,16,qcc+vf2post,180,-0.2231,,,
-FakeMarrakesh,heisenberg,16,qiskit,180,-0.227,0.0278,,
-FakeMarrakesh,adder,8,qcc in place,53,-0.1673,0.0509,,
-FakeMarrakesh,adder,8,qcc,53,-0.0703,0.0587,0.0079,True
+FakeMarrakesh,heisenberg,16,qiskit,180,-0.227,0.0282,,
+FakeMarrakesh,adder,8,qcc in place,53,-0.1673,0.0543,,
+FakeMarrakesh,adder,8,qcc moved,53,-0.0703,0.0596,0.0071,True
+FakeMarrakesh,adder,8,qcc,46,-0.0515,0.3388,0.0346,True
 FakeMarrakesh,adder,8,qcc+vf2post,53,-0.0703,,,
-FakeMarrakesh,adder,8,qiskit,70,-0.0998,0.0196,,
-FakeMarrakesh,adder,16,qcc in place,171,-0.5003,0.2135,,
-FakeMarrakesh,adder,16,qcc,171,-0.2347,0.1746,0.0222,True
+FakeMarrakesh,adder,8,qiskit,70,-0.0998,0.022,,
+FakeMarrakesh,adder,16,qcc in place,171,-0.5003,0.1784,,
+FakeMarrakesh,adder,16,qcc moved,171,-0.2347,0.2407,0.107,True
+FakeMarrakesh,adder,16,qcc,121,-0.1586,0.6411,0.0747,True
 FakeMarrakesh,adder,16,qcc+vf2post,171,-0.2347,,,
-FakeMarrakesh,adder,16,qiskit,166,-0.2005,0.026,,
-FakeMarrakesh,clifford_t,8,qcc in place,243,-0.6269,0.3111,,
-FakeMarrakesh,clifford_t,8,qcc,243,-0.3318,0.3674,0.0082,True
+FakeMarrakesh,adder,16,qiskit,166,-0.2005,0.0278,,
+FakeMarrakesh,clifford_t,8,qcc in place,243,-0.6269,0.2808,,
+FakeMarrakesh,clifford_t,8,qcc moved,243,-0.3318,0.2824,0.0091,True
+FakeMarrakesh,clifford_t,8,qcc,171,-0.1378,1.5778,0.0355,True
 FakeMarrakesh,clifford_t,8,qcc+vf2post,243,-0.3318,,,
-FakeMarrakesh,clifford_t,8,qiskit,251,-0.269,0.0337,,
-FakeMarrakesh,clifford_t,16,qcc in place,716,-1.6511,1.0954,,
-FakeMarrakesh,clifford_t,16,qcc,716,-1.0334,1.1713,0.0307,True
+FakeMarrakesh,clifford_t,8,qiskit,251,-0.269,0.0319,,
+FakeMarrakesh,clifford_t,16,qcc in place,716,-1.6511,0.8853,,
+FakeMarrakesh,clifford_t,16,qcc moved,716,-1.0334,0.9392,0.0197,True
+FakeMarrakesh,clifford_t,16,qcc,810,-0.7918,4.7345,0.0748,True
 FakeMarrakesh,clifford_t,16,qcc+vf2post,716,-1.0334,,,
-FakeMarrakesh,clifford_t,16,qiskit,799,-0.971,0.1116,,
-FakeMarrakesh,hamiltonian,8,qcc in place,317,-0.5606,1.3463,,
-FakeMarrakesh,hamiltonian,8,qcc,317,-0.3414,0.9043,0.0082,True
+FakeMarrakesh,clifford_t,16,qiskit,799,-0.971,0.0707,,
+FakeMarrakesh,hamiltonian,8,qcc in place,317,-0.5606,0.7959,,
+FakeMarrakesh,hamiltonian,8,qcc moved,317,-0.3414,0.8313,0.0088,True
+FakeMarrakesh,hamiltonian,8,qcc,179,-0.15,3.0665,0.0292,True
 FakeMarrakesh,hamiltonian,8,qcc+vf2post,317,-0.3414,,,
-FakeMarrakesh,hamiltonian,8,qiskit,440,-0.3928,0.0383,,
-FakeMarrakesh,hamiltonian,16,qcc in place,1354,-3.2295,3.2138,,
-FakeMarrakesh,hamiltonian,16,qcc,1354,-1.7793,3.3163,0.0244,True
+FakeMarrakesh,hamiltonian,8,qiskit,440,-0.3928,0.035,,
+FakeMarrakesh,hamiltonian,16,qcc in place,1354,-3.2295,3.2125,,
+FakeMarrakesh,hamiltonian,16,qcc moved,1354,-1.7793,3.3468,0.1067,True
+FakeMarrakesh,hamiltonian,16,qcc,1246,-1.1831,18.7597,0.0908,True
 FakeMarrakesh,hamiltonian,16,qcc+vf2post,1354,-1.7793,,,
-FakeMarrakesh,hamiltonian,16,qiskit,1556,-1.8662,0.0715,,
-FakeKingston,qft,8,qcc in place,80,-0.15,0.115,,
-FakeKingston,qft,8,qcc,80,-0.1036,0.1224,0.0088,True
+FakeMarrakesh,hamiltonian,16,qiskit,1556,-1.8662,0.0769,,
+FakeKingston,qft,8,qcc in place,80,-0.15,0.1527,,
+FakeKingston,qft,8,qcc moved,80,-0.1036,0.1483,0.0089,True
+FakeKingston,qft,8,qcc,71,-0.0951,1.0074,0.0434,True
 FakeKingston,qft,8,qcc+vf2post,80,-0.1036,,,
-FakeKingston,qft,8,qiskit,89,-0.1112,0.0231,,
-FakeKingston,qft,16,qcc in place,350,-0.8067,0.397,,
-FakeKingston,qft,16,qcc,350,-0.3695,0.5089,0.0926,True
+FakeKingston,qft,8,qiskit,89,-0.1112,0.0998,,
+FakeKingston,qft,16,qcc in place,350,-0.8067,0.4543,,
+FakeKingston,qft,16,qcc moved,350,-0.3695,0.5182,0.0195,True
+FakeKingston,qft,16,qcc,350,-0.3695,2.821,0.0956,True
 FakeKingston,qft,16,qcc+vf2post,350,-0.3695,,,
-FakeKingston,qft,16,qiskit,376,-0.4426,0.0481,,
-FakeKingston,qaoa,8,qcc in place,95,-0.171,0.0947,,
-FakeKingston,qaoa,8,qcc,95,-0.1223,0.1003,0.0082,True
+FakeKingston,qft,16,qiskit,376,-0.4426,0.062,,
+FakeKingston,qaoa,8,qcc in place,95,-0.171,0.1064,,
+FakeKingston,qaoa,8,qcc moved,95,-0.1223,0.1192,0.0077,True
+FakeKingston,qaoa,8,qcc,102,-0.1155,0.6818,0.0385,True
 FakeKingston,qaoa,8,qcc+vf2post,95,-0.1223,,,
-FakeKingston,qaoa,8,qiskit,99,-0.1171,0.0205,,
-FakeKingston,qaoa,16,qcc in place,201,-0.3456,0.3523,,
-FakeKingston,qaoa,16,qcc,201,-0.2935,0.3674,0.0328,True
+FakeKingston,qaoa,8,qiskit,99,-0.1171,0.0245,,
+FakeKingston,qaoa,16,qcc in place,201,-0.3456,0.371,,
+FakeKingston,qaoa,16,qcc moved,201,-0.2935,0.4118,0.0354,True
+FakeKingston,qaoa,16,qcc,224,-0.2878,1.5635,0.0894,True
 FakeKingston,qaoa,16,qcc+vf2post,201,-0.2935,,,
-FakeKingston,qaoa,16,qiskit,217,-0.3169,0.0463,,
-FakeKingston,quantum_volume,8,qcc in place,114,-0.1867,0.1832,,
-FakeKingston,quantum_volume,8,qcc,114,-0.1445,0.1844,0.0087,True
+FakeKingston,qaoa,16,qiskit,217,-0.3169,0.0409,,
+FakeKingston,quantum_volume,8,qcc in place,114,-0.1867,0.1906,,
+FakeKingston,quantum_volume,8,qcc moved,114,-0.1445,0.1989,0.0105,True
+FakeKingston,quantum_volume,8,qcc,117,-0.1356,1.1272,0.0402,True
 FakeKingston,quantum_volume,8,qcc+vf2post,114,-0.1445,,,
-FakeKingston,quantum_volume,8,qiskit,111,-0.1345,0.0218,,
-FakeKingston,quantum_volume,16,qcc in place,846,-1.066,1.1152,,
-FakeKingston,quantum_volume,16,qcc,846,-0.8868,1.056,0.018,True
+FakeKingston,quantum_volume,8,qiskit,111,-0.1345,0.0282,,
+FakeKingston,quantum_volume,16,qcc in place,846,-1.066,1.28,,
+FakeKingston,quantum_volume,16,qcc moved,846,-0.8868,1.3314,0.0339,True
+FakeKingston,quantum_volume,16,qcc,846,-0.8868,7.206,0.0874,True
 FakeKingston,quantum_volume,16,qcc+vf2post,846,-0.8868,,,
-FakeKingston,quantum_volume,16,qiskit,852,-1.017,0.0631,,
-FakeKingston,ghz,8,qcc in place,7,-0.1249,0.0052,,
-FakeKingston,ghz,8,qcc,7,-0.0367,0.0111,0.0066,True
+FakeKingston,quantum_volume,16,qiskit,852,-1.017,0.0827,,
+FakeKingston,ghz,8,qcc in place,7,-0.1249,0.0065,,
+FakeKingston,ghz,8,qcc moved,7,-0.0367,0.0176,0.0111,True
+FakeKingston,ghz,8,qcc,8,-0.0313,0.0742,0.0413,True
 FakeKingston,ghz,8,qcc+vf2post,7,-0.0367,,,
-FakeKingston,ghz,8,qiskit,7,-0.0367,0.014,,
-FakeKingston,ghz,16,qcc in place,15,-0.2056,0.0153,,
-FakeKingston,ghz,16,qcc,15,-0.0843,0.033,0.0209,True
+FakeKingston,ghz,8,qiskit,7,-0.0367,0.0191,,
+FakeKingston,ghz,16,qcc in place,15,-0.2056,0.0118,,
+FakeKingston,ghz,16,qcc moved,15,-0.0843,0.0332,0.0231,True
+FakeKingston,ghz,16,qcc,15,-0.0843,0.1748,0.0886,True
 FakeKingston,ghz,16,qcc+vf2post,15,-0.0843,,,
-FakeKingston,ghz,16,qiskit,15,-0.0843,0.0333,,
-FakeKingston,heisenberg,8,qcc in place,84,-0.236,0.1023,,
-FakeKingston,heisenberg,8,qcc,84,-0.1105,0.0867,0.01,True
+FakeKingston,ghz,16,qiskit,15,-0.0843,0.0276,,
+FakeKingston,heisenberg,8,qcc in place,84,-0.236,0.1221,,
+FakeKingston,heisenberg,8,qcc moved,84,-0.1105,0.1155,0.018,True
+FakeKingston,heisenberg,8,qcc,84,-0.1105,0.8851,0.042,True
 FakeKingston,heisenberg,8,qcc+vf2post,84,-0.1105,,,
-FakeKingston,heisenberg,8,qiskit,84,-0.1127,0.0181,,
-FakeKingston,heisenberg,16,qcc in place,180,-0.4465,0.1244,,
-FakeKingston,heisenberg,16,qcc,180,-0.2565,0.2491,0.0991,True
+FakeKingston,heisenberg,8,qiskit,84,-0.1127,0.0222,,
+FakeKingston,heisenberg,16,qcc in place,180,-0.4465,0.1367,,
+FakeKingston,heisenberg,16,qcc moved,180,-0.2565,0.1606,0.0249,True
+FakeKingston,heisenberg,16,qcc,180,-0.2565,1.6032,0.1847,True
 FakeKingston,heisenberg,16,qcc+vf2post,180,-0.2565,,,
-FakeKingston,heisenberg,16,qiskit,180,-0.2621,0.0312,,
-FakeKingston,adder,8,qcc in place,56,-0.1559,0.0556,,
-FakeKingston,adder,8,qcc,56,-0.0805,0.0655,0.0072,True
+FakeKingston,heisenberg,16,qiskit,180,-0.2621,0.0435,,
+FakeKingston,adder,8,qcc in place,56,-0.1559,0.079,,
+FakeKingston,adder,8,qcc moved,56,-0.0805,0.0811,0.0081,True
+FakeKingston,adder,8,qcc,45,-0.07,0.3955,0.0361,True
 FakeKingston,adder,8,qcc+vf2post,56,-0.0805,,,
-FakeKingston,adder,8,qiskit,70,-0.1032,0.0199,,
-FakeKingston,adder,16,qcc in place,143,-0.3143,0.1307,,
-FakeKingston,adder,16,qcc,143,-0.2128,0.1121,0.0282,True
+FakeKingston,adder,8,qiskit,70,-0.1032,0.0205,,
+FakeKingston,adder,16,qcc in place,143,-0.3143,0.1552,,
+FakeKingston,adder,16,qcc moved,143,-0.2128,0.1286,0.0361,True
+FakeKingston,adder,16,qcc,131,-0.1921,0.7185,0.0965,True
 FakeKingston,adder,16,qcc+vf2post,143,-0.2128,,,
-FakeKingston,adder,16,qiskit,166,-0.2363,0.0356,,
-FakeKingston,clifford_t,8,qcc in place,229,-0.4185,0.2648,,
-FakeKingston,clifford_t,8,qcc,229,-0.2196,0.2616,0.0083,True
+FakeKingston,adder,16,qiskit,166,-0.2363,0.0405,,
+FakeKingston,clifford_t,8,qcc in place,229,-0.4185,0.2849,,
+FakeKingston,clifford_t,8,qcc moved,229,-0.2196,0.3121,0.0133,True
+FakeKingston,clifford_t,8,qcc,175,-0.1662,1.6269,0.0421,True
 FakeKingston,clifford_t,8,qcc+vf2post,229,-0.2196,,,
-FakeKingston,clifford_t,8,qiskit,251,-0.2413,0.027,,
-FakeKingston,clifford_t,16,qcc in place,670,-0.7796,1.2758,,
-FakeKingston,clifford_t,16,qcc,670,-0.6639,1.3414,0.0239,True
+FakeKingston,clifford_t,8,qiskit,251,-0.2413,0.0347,,
+FakeKingston,clifford_t,16,qcc in place,670,-0.7796,1.5529,,
+FakeKingston,clifford_t,16,qcc moved,670,-0.6639,1.406,0.0238,True
+FakeKingston,clifford_t,16,qcc,670,-0.6639,6.0103,0.0842,True
 FakeKingston,clifford_t,16,qcc+vf2post,670,-0.6639,,,
-FakeKingston,clifford_t,16,qiskit,799,-0.8224,0.0716,,
-FakeKingston,hamiltonian,8,qcc in place,305,-0.3603,0.8554,,
-FakeKingston,hamiltonian,8,qcc,305,-0.2663,0.8301,0.008,True
+FakeKingston,clifford_t,16,qiskit,799,-0.8224,0.0849,,
+FakeKingston,hamiltonian,8,qcc in place,305,-0.3603,0.8806,,
+FakeKingston,hamiltonian,8,qcc moved,305,-0.2663,0.9234,0.0151,True
+FakeKingston,hamiltonian,8,qcc,201,-0.18,2.9534,0.0338,True
 FakeKingston,hamiltonian,8,qcc+vf2post,305,-0.2663,,,
-FakeKingston,hamiltonian,8,qiskit,440,-0.3716,0.0329,,
-FakeKingston,hamiltonian,16,qcc in place,1328,-1.4532,3.2803,,
-FakeKingston,hamiltonian,16,qcc,1328,-1.2449,3.4514,0.0238,True
+FakeKingston,hamiltonian,8,qiskit,440,-0.3716,0.0327,,
+FakeKingston,hamiltonian,16,qcc in place,1328,-1.4532,3.7718,,
+FakeKingston,hamiltonian,16,qcc moved,1328,-1.2449,3.5381,0.0242,True
+FakeKingston,hamiltonian,16,qcc,1127,-0.9861,14.2627,0.0821,True
 FakeKingston,hamiltonian,16,qcc+vf2post,1328,-1.2449,,,
-FakeKingston,hamiltonian,16,qiskit,1556,-1.4608,0.0654,,
-FakeSherbrooke,qft,8,qcc in place,76,-0.3314,2.1173,,
-FakeSherbrooke,qft,8,qcc,76,-0.3031,2.0945,0.0051,True
+FakeKingston,hamiltonian,16,qiskit,1556,-1.4608,0.0792,,
+FakeSherbrooke,qft,8,qcc in place,76,-0.3314,2.5911,,
+FakeSherbrooke,qft,8,qcc moved,76,-0.3031,2.3991,0.0053,True
+FakeSherbrooke,qft,8,qcc,83,-0.2422,3.8214,0.0224,True
 FakeSherbrooke,qft,8,qcc+vf2post,76,-0.3031,,,
-FakeSherbrooke,qft,8,qiskit,94,-0.2794,0.0213,,
-FakeSherbrooke,qft,16,qcc in place,355,-2.0587,4.5975,,
-FakeSherbrooke,qft,16,qcc,355,-2.0069,4.4913,0.0101,True
+FakeSherbrooke,qft,8,qiskit,94,-0.2794,0.0297,,
+FakeSherbrooke,qft,16,qcc in place,355,-2.0587,5.7091,,
+FakeSherbrooke,qft,16,qcc moved,355,-2.0069,6.2667,0.0105,True
+FakeSherbrooke,qft,16,qcc,355,-1.0231,6.6185,0.1279,True
 FakeSherbrooke,qft,16,qcc+vf2post,355,-2.0069,,,
-FakeSherbrooke,qft,16,qiskit,425,-1.209,0.0533,,
-FakeSherbrooke,qaoa,8,qcc in place,86,-0.5925,2.2951,,
-FakeSherbrooke,qaoa,8,qcc,86,-0.5659,2.3393,0.0067,True
+FakeSherbrooke,qft,16,qiskit,425,-1.209,0.0557,,
+FakeSherbrooke,qaoa,8,qcc in place,86,-0.5925,2.4556,,
+FakeSherbrooke,qaoa,8,qcc moved,86,-0.5659,2.897,0.0056,True
+FakeSherbrooke,qaoa,8,qcc,113,-0.3198,3.6322,0.0276,True
 FakeSherbrooke,qaoa,8,qcc+vf2post,86,-0.5659,,,
-FakeSherbrooke,qaoa,8,qiskit,102,-0.3199,0.0208,,
-FakeSherbrooke,qaoa,16,qcc in place,219,-1.2032,2.3426,,
-FakeSherbrooke,qaoa,16,qcc,219,-1.2032,2.3796,0.0101,True
+FakeSherbrooke,qaoa,8,qiskit,102,-0.3199,0.0259,,
+FakeSherbrooke,qaoa,16,qcc in place,219,-1.2032,3.2071,,
+FakeSherbrooke,qaoa,16,qcc moved,219,-1.2032,3.517,0.0124,True
+FakeSherbrooke,qaoa,16,qcc,255,-0.8187,4.4592,0.0596,True
 FakeSherbrooke,qaoa,16,qcc+vf2post,219,-1.2032,,,
-FakeSherbrooke,qaoa,16,qiskit,237,-0.8475,0.0335,,
-FakeSherbrooke,quantum_volume,8,qcc in place,111,-0.6952,1.6689,,
-FakeSherbrooke,quantum_volume,8,qcc,111,-0.6851,1.6906,0.006,True
+FakeSherbrooke,qaoa,16,qiskit,237,-0.8475,0.0369,,
+FakeSherbrooke,quantum_volume,8,qcc in place,111,-0.6952,1.9045,,
+FakeSherbrooke,quantum_volume,8,qcc moved,111,-0.6851,2.1863,0.0079,True
+FakeSherbrooke,quantum_volume,8,qcc,117,-0.3402,2.5661,0.023,True
 FakeSherbrooke,quantum_volume,8,qcc+vf2post,111,-0.6851,,,
-FakeSherbrooke,quantum_volume,8,qiskit,111,-0.4276,0.0221,,
-FakeSherbrooke,quantum_volume,16,qcc in place,849,-3.5568,9.5043,,
-FakeSherbrooke,quantum_volume,16,qcc,849,-3.5568,10.5991,0.0122,True
+FakeSherbrooke,quantum_volume,8,qiskit,111,-0.4276,0.0247,,
+FakeSherbrooke,quantum_volume,16,qcc in place,849,-3.5568,11.9096,,
+FakeSherbrooke,quantum_volume,16,qcc moved,849,-3.5568,11.7298,0.0129,True
+FakeSherbrooke,quantum_volume,16,qcc,1161,-3.4056,18.533,0.0525,True
 FakeSherbrooke,quantum_volume,16,qcc+vf2post,849,-3.5568,,,
-FakeSherbrooke,quantum_volume,16,qiskit,864,-3.038,0.0798,,
-FakeSherbrooke,ghz,8,qcc in place,7,-0.1315,0.0058,,
-FakeSherbrooke,ghz,8,qcc,7,-0.1081,0.0114,0.0058,True
+FakeSherbrooke,quantum_volume,16,qiskit,864,-3.038,0.0697,,
+FakeSherbrooke,ghz,8,qcc in place,7,-0.1315,0.0059,,
+FakeSherbrooke,ghz,8,qcc moved,7,-0.1081,0.0107,0.0049,True
+FakeSherbrooke,ghz,8,qcc,7,-0.0608,0.0425,0.0198,True
 FakeSherbrooke,ghz,8,qcc+vf2post,7,-0.1081,,,
-FakeSherbrooke,ghz,8,qiskit,7,-0.0579,0.0124,,
-FakeSherbrooke,ghz,16,qcc in place,15,-0.2406,0.0115,,
-FakeSherbrooke,ghz,16,qcc,15,-0.2406,0.0206,0.0092,True
+FakeSherbrooke,ghz,8,qiskit,7,-0.0579,0.0115,,
+FakeSherbrooke,ghz,16,qcc in place,15,-0.2406,0.0129,,
+FakeSherbrooke,ghz,16,qcc moved,15,-0.2406,0.0191,0.0095,True
+FakeSherbrooke,ghz,16,qcc,16,-0.1347,0.0803,0.0355,True
 FakeSherbrooke,ghz,16,qcc+vf2post,15,-0.2406,,,
-FakeSherbrooke,ghz,16,qiskit,15,-0.132,0.0165,,
-FakeSherbrooke,heisenberg,8,qcc in place,84,-0.3949,0.1148,,
-FakeSherbrooke,heisenberg,8,qcc,84,-0.3949,0.1121,0.0052,True
+FakeSherbrooke,ghz,16,qiskit,15,-0.132,0.0136,,
+FakeSherbrooke,heisenberg,8,qcc in place,84,-0.3949,0.16,,
+FakeSherbrooke,heisenberg,8,qcc moved,84,-0.3949,0.1266,0.0061,True
+FakeSherbrooke,heisenberg,8,qcc,84,-0.2529,0.4489,0.0219,True
 FakeSherbrooke,heisenberg,8,qcc+vf2post,84,-0.3949,,,
-FakeSherbrooke,heisenberg,8,qiskit,84,-0.2829,0.0185,,
-FakeSherbrooke,heisenberg,16,qcc in place,180,-0.8417,0.1909,,
-FakeSherbrooke,heisenberg,16,qcc,180,-0.8417,0.2036,0.0099,True
+FakeSherbrooke,heisenberg,8,qiskit,84,-0.2829,0.0194,,
+FakeSherbrooke,heisenberg,16,qcc in place,180,-0.8417,0.2943,,
+FakeSherbrooke,heisenberg,16,qcc moved,180,-0.8417,0.2205,0.0105,True
+FakeSherbrooke,heisenberg,16,qcc,180,-0.6037,1.0382,0.0469,True
 FakeSherbrooke,heisenberg,16,qcc+vf2post,180,-0.8417,,,
-FakeSherbrooke,heisenberg,16,qiskit,180,-0.6374,0.0279,,
-FakeSherbrooke,adder,8,qcc in place,55,-0.3659,1.4941,,
-FakeSherbrooke,adder,8,qcc,55,-0.2036,1.522,0.0053,True
+FakeSherbrooke,heisenberg,16,qiskit,180,-0.6374,0.0306,,
+FakeSherbrooke,adder,8,qcc in place,55,-0.3659,1.7996,,
+FakeSherbrooke,adder,8,qcc moved,55,-0.2036,1.6911,0.0053,True
+FakeSherbrooke,adder,8,qcc,49,-0.1636,2.0742,0.0277,True
 FakeSherbrooke,adder,8,qcc+vf2post,55,-0.2036,,,
-FakeSherbrooke,adder,8,qiskit,70,-0.2369,0.0256,,
-FakeSherbrooke,adder,16,qcc in place,141,-0.6917,1.6886,,
-FakeSherbrooke,adder,16,qcc,141,-0.6182,1.7953,0.0108,True
+FakeSherbrooke,adder,8,qiskit,70,-0.2369,0.0247,,
+FakeSherbrooke,adder,16,qcc in place,141,-0.6917,1.8349,,
+FakeSherbrooke,adder,16,qcc moved,141,-0.6182,2.2783,0.0102,True
+FakeSherbrooke,adder,16,qcc,119,-0.4261,2.3135,0.038,True
 FakeSherbrooke,adder,16,qcc+vf2post,141,-0.6182,,,
-FakeSherbrooke,adder,16,qiskit,208,-0.795,0.0381,,
-FakeSherbrooke,clifford_t,8,qcc in place,196,-0.9576,2.6196,,
-FakeSherbrooke,clifford_t,8,qcc,196,-0.9576,2.4709,0.0065,True
+FakeSherbrooke,adder,16,qiskit,208,-0.795,0.0398,,
+FakeSherbrooke,clifford_t,8,qcc in place,196,-0.9576,2.6602,,
+FakeSherbrooke,clifford_t,8,qcc moved,196,-0.9576,2.6606,0.0065,True
+FakeSherbrooke,clifford_t,8,qcc,196,-0.5166,4.4999,0.0302,True
 FakeSherbrooke,clifford_t,8,qcc+vf2post,196,-0.9576,,,
-FakeSherbrooke,clifford_t,8,qiskit,267,-0.9171,0.0362,,
-FakeSherbrooke,clifford_t,16,qcc in place,696,-2.9626,7.5072,,
-FakeSherbrooke,clifford_t,16,qcc,696,-2.9626,8.6343,0.0155,True
+FakeSherbrooke,clifford_t,8,qiskit,267,-0.9171,0.0435,,
+FakeSherbrooke,clifford_t,16,qcc in place,696,-2.9626,8.9777,,
+FakeSherbrooke,clifford_t,16,qcc moved,696,-2.9626,8.5715,0.0157,True
+FakeSherbrooke,clifford_t,16,qcc,831,-2.4988,13.5952,0.0446,True
 FakeSherbrooke,clifford_t,16,qcc+vf2post,696,-2.9626,,,
-FakeSherbrooke,clifford_t,16,qiskit,776,-2.7092,0.0823,,
-FakeSherbrooke,hamiltonian,8,qcc in place,177,-1.0254,4.5588,,
-FakeSherbrooke,hamiltonian,8,qcc,177,-0.7559,4.2482,0.0061,True
+FakeSherbrooke,clifford_t,16,qiskit,776,-2.7092,0.086,,
+FakeSherbrooke,hamiltonian,8,qcc in place,177,-1.0254,4.7148,,
+FakeSherbrooke,hamiltonian,8,qcc moved,177,-0.7559,5.4003,0.0086,True
+FakeSherbrooke,hamiltonian,8,qcc,185,-0.5505,7.0702,0.0288,True
 FakeSherbrooke,hamiltonian,8,qcc+vf2post,177,-0.7559,,,
-FakeSherbrooke,hamiltonian,8,qiskit,440,-1.2352,0.051,,
-FakeSherbrooke,hamiltonian,16,qcc in place,1124,-4.1954,19.6054,,
-FakeSherbrooke,hamiltonian,16,qcc,1124,-4.1954,19.923,0.0114,True
+FakeSherbrooke,hamiltonian,8,qiskit,440,-1.2352,0.0433,,
+FakeSherbrooke,hamiltonian,16,qcc in place,1124,-4.1954,23.6207,,
+FakeSherbrooke,hamiltonian,16,qcc moved,1124,-4.1954,22.4102,0.0116,True
+FakeSherbrooke,hamiltonian,16,qcc,1292,-3.6536,41.8957,0.0478,True
 FakeSherbrooke,hamiltonian,16,qcc+vf2post,1124,-4.1954,,,
-FakeSherbrooke,hamiltonian,16,qiskit,1540,-5.1669,0.0932,,
+FakeSherbrooke,hamiltonian,16,qiskit,1540,-5.1669,0.1085,,

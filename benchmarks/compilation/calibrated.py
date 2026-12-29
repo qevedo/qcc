@@ -6,7 +6,9 @@
 ``qevedo.compiler.qiskit.compile(circuit, backend)`` places and routes by the
 machine's couplings, then (since 0.4.32, ``noise_aware=True``) moves the
 compiled circuit, gate for gate, to the qubits wired the same way where its
-estimated success is highest (``qevedo/compiler/calibration.py``). This
+estimated success is highest (``qevedo/compiler/calibration.py``); since
+0.4.33 it also compiles the circuit for a few regions of the machine with
+good qubits and couplers and keeps the most likely to succeed. This
 script compiles the benchmark circuits of circuits.py (8 and 16 qubits, with
 ``measure_all``) for five calibration snapshots of IBM machines that ship
 with qiskit-ibm-runtime (FakeFez, FakeTorino, FakeMarrakesh, FakeKingston:
@@ -17,7 +19,10 @@ Qiskit's own placement score). Compilers:
 
 - qcc in place: ``compile(circuit, backend, noise_aware=False)``, where
   QCC's layout and routing leave it (the behaviour before 0.4.32);
-- qcc: ``compile(circuit, backend)``, the default;
+- qcc moved: ``compile(circuit, backend, regions=0)``, the in-place output
+  moved to its best qubits, gate for gate (the default of 0.4.32);
+- qcc: ``compile(circuit, backend)``, the default: the whole machine and
+  its regions, each moved, the best kept;
 - qcc+vf2post: the in-place output moved by Qiskit's ``VF2PostLayout``
   (``strict_direction=True``, seed 0), the pass Qiskit's level 3 runs for
   the same purpose;
@@ -26,8 +31,9 @@ Qiskit's own placement score). Compilers:
   (VF2Layout, then VF2PostLayout).
 
 Every output is checked: each gate is one the backend offers on those
-qubits with an error below 1, and the qcc output's distribution of
-classical bits, simulated on the qubits it uses, equals the input's. Times
+qubits with an error below 1, and the distribution of classical bits of
+the qcc moved and qcc outputs, simulated on the qubits they use, equals
+the input's. Times
 are one compilation each, on this machine, comparable only within one run;
 ``place_seconds`` is the part of qcc's time spent choosing the qubits.
 Results go to results/calibrated.csv (or ``--out``).
@@ -57,7 +63,7 @@ from circuits import FAMILIES, build  # noqa: E402
 import qevedo.compiler.qiskit as bridge  # noqa: E402
 
 BACKENDS = ("FakeFez", "FakeTorino", "FakeMarrakesh", "FakeKingston", "FakeSherbrooke")
-COMPILERS = ("qcc in place", "qcc", "qcc+vf2post", "qiskit")
+COMPILERS = ("qcc in place", "qcc moved", "qcc", "qcc+vf2post", "qiskit")
 #: Largest number of used qubits the check simulates.
 SIMULATED = 22
 
@@ -163,6 +169,8 @@ def main() -> None:
                     start = time.perf_counter()
                     if compiler == "qcc in place":
                         out = bridge.compile(qc, backend, noise_aware=False)
+                    elif compiler == "qcc moved":
+                        out = bridge.compile(qc, backend, regions=0)
                     elif compiler == "qcc":
                         out = bridge.compile(qc, backend)
                     elif compiler == "qcc+vf2post":
@@ -172,9 +180,10 @@ def main() -> None:
                     seconds = time.perf_counter() - start
                     outputs[compiler] = out
                     verified = ""
-                    if compiler == "qcc":
+                    if compiler in ("qcc moved", "qcc"):
                         got = distribution(out)
                         verified = "too wide" if got is None else same(got, want)
+                    if compiler == "qcc moved":
                         # Moved gate for gate: the same gates as in place.
                         assert out.count_ops() == outputs["qcc in place"].count_ops()
                     row = {
@@ -185,7 +194,7 @@ def main() -> None:
                         "two_qubit_gates": out.count_ops().get(two, 0),
                         "log10_success": round(log10_success(out, target), 4),
                         "seconds": round(seconds, 4) if compiler != "qcc+vf2post" else "",
-                        "place_seconds": round(placing[0], 4) if compiler == "qcc" else "",
+                        "place_seconds": round(placing[0], 4) if compiler in ("qcc moved", "qcc") else "",
                         "verified": verified,
                     }
                     rows.append(row)
@@ -202,7 +211,7 @@ def main() -> None:
         writer.writerows(rows)
 
     print("\nGeometric mean of the estimated success over the 16 circuits")
-    print("| backend | " + " | ".join(COMPILERS) + " | qcc rows better / worse than in place |")
+    print("| backend | " + " | ".join(COMPILERS) + " | qcc rows better / worse than qcc moved |")
     print("|---|" + "---|" * (len(COMPILERS) + 1))
     for backend_name in BACKENDS:
         mine = [r for r in rows if r["backend"] == backend_name]
@@ -210,7 +219,7 @@ def main() -> None:
         for compiler in COMPILERS:
             chosen = [r["log10_success"] for r in mine if r["compiler"] == compiler]
             means.append(f"{10 ** (sum(chosen) / len(chosen)):.3f}")
-        place = {(r["family"], r["qubits"]): r["log10_success"] for r in mine if r["compiler"] == "qcc in place"}
+        place = {(r["family"], r["qubits"]): r["log10_success"] for r in mine if r["compiler"] == "qcc moved"}
         better = worse = 0
         for r in mine:
             if r["compiler"] == "qcc":
@@ -218,7 +227,12 @@ def main() -> None:
                 better += r["log10_success"] > before
                 worse += r["log10_success"] < before
         print(f"| {backend_name} | " + " | ".join(means) + f" | {better} / {worse} |")
-    for compiler in ("qcc", "qcc+vf2post", "qiskit"):
+        theirs = {(r["family"], r["qubits"]): r["log10_success"] for r in mine if r["compiler"] == "qiskit"}
+        ahead = sum(
+            1 for r in mine if r["compiler"] == "qcc" and r["log10_success"] > theirs[(r["family"], r["qubits"])]
+        )
+        print(f"  {backend_name}: qcc above qiskit on {ahead} of 16 circuits")
+    for compiler in ("qcc moved", "qcc", "qcc+vf2post", "qiskit"):
         wins = sum(
             1
             for r in rows
@@ -231,9 +245,18 @@ def main() -> None:
             )
         )
         print(f"{compiler}: {wins} of {len(rows) // len(COMPILERS)} rows below qcc in place")
-    qcc_rows = [r for r in rows if r["compiler"] == "qcc"]
+    for backend_name in BACKENDS:
+        seconds = {
+            c: sum(r["seconds"] for r in rows if r["backend"] == backend_name and r["compiler"] == c)
+            for c in ("qcc moved", "qcc", "qiskit")
+        }
+        print(
+            f"{backend_name}: compile time summed over the 16 circuits: qcc moved "
+            f"{seconds['qcc moved']:.2f} s, qcc {seconds['qcc']:.2f} s, qiskit {seconds['qiskit']:.2f} s"
+        )
+    qcc_rows = [r for r in rows if r["compiler"] in ("qcc moved", "qcc")]
     print(
-        "qcc's placement search: median %.4f s, max %.4f s"
+        "qcc's placement searches: median %.4f s, max %.4f s"
         % (float(np.median([r["place_seconds"] for r in qcc_rows])), max(r["place_seconds"] for r in qcc_rows))
     )
     wrong = [r for r in qcc_rows if r["verified"] is False]

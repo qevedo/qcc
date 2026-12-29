@@ -8,6 +8,79 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-29 — Compiled for the machine's best regions (0.4.33)
+
+**What.** `qevedo.compiler.qiskit.compile(circuit, backend)`, for a
+backend that reports gate errors, now compiles the circuit not only for
+the whole machine but also for a few regions of it, moves each result to
+its best qubits (the exact search of 0.4.32) and keeps the one with the
+highest estimated success, the whole machine's on a tie. The regions come
+from `good_regions` in `python/qevedo/compiler/calibration.py`: from every
+machine qubit a region grows by the outside qubit whose cost (readout plus
+its mean physical single-qubit gate, in −log(1 − error)) plus three times
+its cheapest coupler into the region is lowest, never through a gate that
+cannot run; `_regions` in `qiskit.py` takes the cheapest region with as
+many qubits as the circuit, and with 2 and 4 more, and
+`_compiled_where_best` compiles each as a `DeviceSpec` of its own (as the
+connected part of a machine with broken couplers already was). A new
+keyword `regions` limits how many are tried; `regions=0` is 0.4.32. The
+core is untouched.
+
+**Why.** Next 20 (a) of experiments.md: on the directed-ECR Eagle snapshot
+(FakeSherbrooke) Qiskit level 3 led QCC (0.072 against 0.060), since it
+lays out with the errors before routing, while QCC's move can only keep
+the wiring its coupling-only layout chose, and on Eagle few placements
+share it. Compiling onto the machine's strong subgraphs is published
+(variation-aware qubit allocation, Tannu and Qureshi, ASPLOS 2019,
+arXiv:1805.10224; candidate subgraphs scored and the best kept, Ji,
+Brandhofer and Polian, arXiv:2207.08205), can be checked end to end with
+`calibrated.py`, and needs no change to the core's layout, which would
+change every chip benchmark. A scratch prototype showed every Sherbrooke
+row better before anything was written.
+
+**Measured.** `benchmarks/compilation/calibrated.py` (now with a "qcc
+moved" column, `regions=0`; 4-vCPU Xeon VM, Qiskit 2.6.0,
+qiskit-ibm-runtime 0.53.0, one compilation per row, run alone). Geometric
+mean of the estimated success over the 16 measured circuits, QCC in place
+/ moved (0.4.32) / default (0.4.33) / Qiskit level 3: Fez 0.138 / 0.318 /
+0.377 / 0.276, Torino 0.108 / 0.188 / 0.247 / 0.157, Marrakesh 0.186 /
+0.411 / 0.502 / 0.379, Kingston 0.354 / 0.480 / 0.514 / 0.430,
+Sherbrooke 0.054 / 0.060 / 0.115 / 0.072. 62 of 80 rows better than the
+move, none worse; rows below Qiskit 19 → 4 (Kingston QV-8 by 0.001 in
+log10; Sherbrooke QV-16 −3.41 against −3.04, GHZ-8 and GHZ-16 by 0.003).
+Largest: Sherbrooke QFT-16 −2.007 → −1.023 (Qiskit −1.209), Fez
+Hamiltonian-16 −2.13 → −1.55 (Qiskit −2.41). Gate counts change where a
+region wins: against the moved output 31 rows have fewer two-qubit gates
+(Fez Hamiltonian-8 322 → 184 CZs, Clifford+T-8 228 → 160), 24 more
+(Sherbrooke QV-16 849 → 1161 ECRs, kept for its estimate), 25 as many.
+All 160 QCC outputs checked (gates offered with errors below 1, the bit
+distribution of the input). Time summed over the 16 circuits, moved →
+default: Fez 8.1 → 39.4 s, Torino 7.8 → 44.8, Marrakesh 8.5 → 44.8,
+Kingston 9.4 → 43.1 (about 5×), Sherbrooke 72.4 → 112.7 s; Qiskit 0.6–0.7
+s. `check.py` unchanged (core untouched); core tests 162, Python 384 (24
+new: regions connected, distinct and clear of broken qubits and couplers
+on random grids; the best region where the good qubits are; a grid whose
+good corner the regions find; IBM snapshots never below the move, with
+distributions and an observable through the layout; `regions=0` is the
+move alone), wasm builds. Mutations: no regions, the worse candidate
+kept, regions grown from the costliest neighbour each fail 2 tests;
+dropping the `isfinite` coupler check is equivalent (an infinite offer
+never enters the frontier).
+
+**Tried and dropped.** Regions alone without the whole machine (rows
+worse on three Heron snapshots); one size of region with k = 1–6 regions
+(n + 2, k = 6 is 1–2% better on four snapshots for twice the regions'
+time); coupler weights 1 and 8 (flat against 3). See experiments.md.
+
+**Learned.** The core compiles a small circuit worse on a large machine
+than on a small region of it (Fez Hamiltonian-8 322 against 184 CZs):
+the 19-qubit chip of `device.py` could not show it. Finding why is now
+first in Next; it may also cut the time the regions cost.
+
+**Next.** The core on a large machine (Next 0 first); the regions' time
+(skip regions that cannot win); errors inside the core's layout and
+routing; idle errors in the score.
+
 ## 2026-12-27 — The compiled circuit on the machine's best qubits (0.4.32)
 
 **What.** `qevedo.compiler.qiskit.compile(circuit, backend)` gains

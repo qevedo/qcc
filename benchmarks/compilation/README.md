@@ -1112,39 +1112,58 @@ FakeKingston: Heron, CZ; FakeSherbrooke: Eagle, ECR one way per coupler)
 and scores each output by its estimated success: the product of 1 − error
 over every gate and readout in the snapshot (idle errors left out, as in
 Qiskit's own placement score). Compilers: QCC with `noise_aware=False`
-(where its layout and routing leave the circuit, as before 0.4.32); QCC's
-default, which moves the compiled circuit gate for gate to the best qubits
-wired the same way (`qevedo/compiler/calibration.py`, an exact
-branch-and-bound search); the in-place output moved by Qiskit's
-`VF2PostLayout` (`strict_direction=True`, seed 0); and Qiskit's
+(where its layout and routing leave the circuit, as before 0.4.32); QCC
+moved (`regions=0`, the default of 0.4.32), which moves the compiled
+circuit gate for gate to the best qubits wired the same way
+(`qevedo/compiler/calibration.py`, an exact branch-and-bound search);
+QCC's default since 0.4.33, which also compiles the circuit for the
+machine's best regions (`good_regions`: the cheapest connected set of
+good qubits and couplers with as many qubits as the circuit, and with 2
+and 4 more), moves each result the same way and keeps the highest
+estimate, the whole machine's on a tie; the in-place output moved by
+Qiskit's `VF2PostLayout` (`strict_direction=True`, seed 0); and Qiskit's
 `transpile` at level 3 (seed 1), which uses the calibration from its
 layout on. Every QCC output is checked: each gate is offered where it is
-with an error below 1, it has exactly the gates of the in-place output, and
-its distribution of classical bits, simulated on the qubits it uses,
-equals the input's (all 80). `results/calibrated.csv`; 4-vCPU Xeon VM,
-Qiskit 2.6.0.
+with an error below 1, the moved output has exactly the gates of the
+in-place output, and the distribution of classical bits of both QCC
+outputs, simulated on the qubits they use, equals the input's (all 160).
+`results/calibrated.csv`; 4-vCPU Xeon VM, Qiskit 2.6.0, qiskit-ibm-runtime
+0.53.0, one compilation per row.
 
 Geometric mean of the estimated success over the 16 circuits:
 
-| snapshot | QCC in place | QCC | QCC + VF2PostLayout | Qiskit level 3 | QCC rows better / worse than in place |
-|---|---|---|---|---|---|
-| FakeFez | 0.138 | 0.318 | 0.318 | 0.276 | 16 / 0 |
-| FakeTorino | 0.108 | 0.188 | 0.188 | 0.157 | 16 / 0 |
-| FakeMarrakesh | 0.186 | 0.411 | 0.411 | 0.379 | 16 / 0 |
-| FakeKingston | 0.354 | 0.480 | 0.480 | 0.430 | 16 / 0 |
-| FakeSherbrooke | 0.054 | 0.060 | 0.060 | 0.072 | 8 / 0 |
+| snapshot | QCC in place | QCC moved (0.4.32) | QCC (0.4.33) | QCC in place + VF2PostLayout | Qiskit level 3 | QCC rows better / worse than moved | QCC rows above Qiskit |
+|---|---|---|---|---|---|---|---|
+| FakeFez | 0.138 | 0.318 | 0.377 | 0.318 | 0.276 | 11 / 0 | 14 of 16 |
+| FakeTorino | 0.108 | 0.188 | 0.247 | 0.188 | 0.157 | 14 / 0 | 15 of 16 |
+| FakeMarrakesh | 0.186 | 0.411 | 0.502 | 0.411 | 0.379 | 11 / 0 | 14 of 16 |
+| FakeKingston | 0.354 | 0.480 | 0.514 | 0.480 | 0.430 | 10 / 0 | 14 of 16 |
+| FakeSherbrooke | 0.054 | 0.060 | 0.115 | 0.060 | 0.072 | 16 / 0 | 13 of 16 |
 
-The move never lowers the estimate (it keeps the circuit in place unless
-a placement is strictly better) and raises it on 72 of 80 rows. Qiskit's
-`VF2PostLayout` with `strict_direction=True` reaches the same score as the
-exact search on every row; QCC's search does it inside `compile`, in
-5–100 ms per circuit (median 10 ms). Qiskit's level 3 is lower on 9 of
-80 rows than QCC in place, and higher than QCC's default on the
-Eagle snapshot: there the one-way ECR couplers leave few placements of
-the same wiring (8 of 16 circuits cannot move to anything better), and
-Qiskit chooses its layout with the errors before routing, which QCC does
-not yet. The Heron rows mix both effects: QCC uses fewer two-qubit gates
-(Hamiltonian-8 on Fez 322 CZs against Qiskit's 440). Past about 60 qubits
-the search can stop at its step limit (200 000) with the best placement
-found so far: the 64-qubit GHZ circuit on Fez in 0.4 s, at a cost 1.6%
-(in −log of the estimate) above what 5 M steps find.
+The rows QCC does not beat are ties (GHZ, which every compiler places on
+a chain of good qubits) and four rows below Qiskit: Kingston QV-8 (log10
+−0.136 against −0.135), Sherbrooke QV-16 (−3.41 against −3.04: the
+region kept needs 1161 ECRs, the whole machine 849, Qiskit 864) and the
+two Sherbrooke GHZ rows (−0.061 / −0.135 against −0.058 / −0.132).
+Before 0.4.33, 19 of 80 rows were below Qiskit, 12 of them on
+Sherbrooke, where the one-way ECR couplers leave few placements of the
+same wiring (8 of 16 circuits could not move to anything better) and
+Qiskit chooses its layout with the errors before routing. A region's
+result can have other gate counts than the whole machine's: of the 80
+QCC outputs, 31 have fewer two-qubit gates than the moved ones, 24 more
+(Sherbrooke QFT-8 76 → 83 ECRs for an estimate of −0.303 → −0.242) and
+25 as many. On a region the core often
+finds fewer gates than on the whole 156-qubit machine (Fez Hamiltonian-8
+322 → 184 CZs, Clifford+T-8 228 → 160): its layout on a large machine is
+weak, which is still to fix.
+
+The cost is time. Summed over the 16 circuits, the moved output took
+8.1 s on Fez (7.8, 8.5 and 9.4 s on Torino, Marrakesh and Kingston) and
+the default 39.4 s (44.8, 44.8, 43.1 s), about 5×; on Sherbrooke, whose
+whole machine is slow to compile for, 72.4 → 112.7 s. Qiskit took
+0.6–0.7 s. `regions=1` or `regions=0` trade estimate for time. The
+placement searches of a row take a median of 28 ms together (at most
+0.18 s). Past about 60 qubits a search can stop at its step limit
+(200 000) with the best placement found so far: the 64-qubit GHZ circuit
+on Fez in 0.4 s, at a cost 1.6% (in −log of the estimate) above what 5 M
+steps find.

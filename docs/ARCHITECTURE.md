@@ -438,7 +438,8 @@ two-qubit gates than Qiskit's level 3 (0.842× with CX, 0.827× with CZ), and
 21–22% fewer gates in all (0.781×, 0.789×).
 
 Still to come: technology-specific constraints from `DeviceSpec.gate_rules`,
-and error rates inside layout and routing.
+and error rates inside the core's layout and routing (the bridge's
+regions, below, choose where on the machine to compile, not how).
 
 ### A machine's best qubits (Qiskit bridge)
 
@@ -464,6 +465,23 @@ cheaper; after 200 000 steps the search keeps the best found so far.
 Every benchmark circuit (8 and 16 qubits) on five IBM snapshots finishes
 in 5–100 ms with the exact optimum (checked against an unlimited search);
 the 64-qubit GHZ circuit on Fez stops at the limit (0.4 s).
+
+A move keeps the wiring the core's layout and routing chose by couplings
+alone. Since 0.4.33 the bridge also compiles the circuit for a few
+regions of the machine (`_compiled_where_best`, `_regions` in
+`qiskit.py`; `good_regions` in `calibration.py`): a region is grown from
+every machine qubit, taking each time the outside qubit whose cost (its
+readout and typical single-qubit gate) plus three times its cheapest
+coupler into the region is lowest, never a gate that cannot run; the
+cheapest region with as many qubits as the circuit, and with 2 and 4
+more, becomes a `DeviceSpec` of its own, as the connected part of a
+machine with broken couplers does. Each result is moved to its best
+qubits, priced, and the cheapest kept, the whole machine's on a tie, so
+the estimate is never below 0.4.32's. This is the variation-aware
+allocation of Tannu and Qureshi (arXiv:1805.10224), with the candidates
+judged after compilation as in Ji, Brandhofer and Polian's noise-aware
+matching (arXiv:2207.08205). It is Python only: the core compiles each
+region as it would a machine. `regions=0` keeps the whole machine alone.
 
 ### Known ends (`keep`)
 

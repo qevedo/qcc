@@ -8,7 +8,7 @@ import random
 import numpy as np
 import pytest
 
-from qevedo.compiler.calibration import best_placement, placement_cost
+from qevedo.compiler.calibration import best_placement, good_regions, placement_cost
 
 
 def _machine(seed):
@@ -203,7 +203,7 @@ def test_compile_moves_to_better_qubits_and_keeps_the_counts():
         for p in used:
             target.update_instruction_properties("sx", (p,), InstructionProperties(error=0.05))
         in_place = compile(circuit, backend, noise_aware=False)
-        out = compile(circuit, backend)
+        out = compile(circuit, backend, regions=0)
         assert _relabelled(in_place, out)
         assert _log_success(out, target) >= _log_success(in_place, target)
         better += _log_success(out, target) > _log_success(in_place, target) + 1e-9
@@ -230,7 +230,7 @@ def test_the_moved_layout_still_reads_observables():
     moved = 0
     for seed in range(5):
         circuit = random_circuit(5, 5, max_operands=2, seed=200 + seed)
-        out = compile(circuit, backend)
+        out = compile(circuit, backend, regions=0)
         moved += not _relabelled(compile(circuit, backend, noise_aware=False), out) or (
             out.layout.initial_index_layout()
             != compile(circuit, backend, noise_aware=False).layout.initial_index_layout()
@@ -256,7 +256,7 @@ def test_compile_on_ibm_snapshots_is_never_less_likely_to_succeed():
         for seed in range(3):
             circuit = random_circuit(6, 6, max_operands=2, measure=True, seed=50 + seed)
             in_place = compile(circuit, backend, noise_aware=False)
-            out = compile(circuit, backend)
+            out = compile(circuit, backend, regions=0)
             assert _relabelled(in_place, out)
             before, after = _log_success(in_place, backend.target), _log_success(out, backend.target)
             assert after >= before
@@ -285,3 +285,177 @@ def test_devices_without_calibration_are_left_alone():
     )
     assert compile(circuit, bare) == compile(circuit, bare, noise_aware=False)
     assert np is not None and qiskit is not None
+
+
+# --- Regions: where else the circuit is compiled ------------------------------
+
+
+def _grid(rows, columns):
+    neighbours = {p: set() for p in range(rows * columns)}
+    for r in range(rows):
+        for c in range(columns):
+            p = r * columns + c
+            if c + 1 < columns:
+                neighbours[p].add(p + 1)
+                neighbours[p + 1].add(p)
+            if r + 1 < rows:
+                neighbours[p].add(p + columns)
+                neighbours[p + columns].add(p)
+    return neighbours
+
+
+def _connected(region, neighbours):
+    region = set(region)
+    seen, stack = {min(region)}, [min(region)]
+    while stack:
+        for other in neighbours[stack.pop()] & region:
+            if other not in seen:
+                seen.add(other)
+                stack.append(other)
+    return seen == region
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_regions_are_connected_distinct_and_avoid_what_cannot_run(seed):
+    rng = random.Random(seed)
+    neighbours = _grid(4, 5)
+    qubit_cost = {p: rng.uniform(0.001, 0.05) for p in neighbours}
+    coupler_cost = {
+        frozenset((a, b)): rng.uniform(0.002, 0.08) for a in neighbours for b in neighbours[a] if a < b
+    }
+    dead = rng.choice(sorted(neighbours))
+    qubit_cost[dead] = math.inf
+    cut = rng.choice(sorted(coupler_cost, key=sorted))
+    coupler_cost[cut] = math.inf
+    size = rng.choice([2, 4, 6, 9])
+    found = good_regions(neighbours, qubit_cost, coupler_cost, size, 5)
+    assert 1 <= len(found) <= 5
+    assert len({tuple(r) for r in found}) == len(found)
+    for region in found:
+        assert len(region) == size and region == sorted(region)
+        assert dead not in region
+        # Connected through couplers that can run.
+        usable = {
+            p: {r for r in neighbours[p] if math.isfinite(coupler_cost[frozenset((p, r))])}
+            for p in neighbours
+        }
+        assert _connected(region, usable)
+    assert good_regions(neighbours, qubit_cost, coupler_cost, size, 0) == []
+
+
+def test_the_best_region_is_where_the_good_qubits_are():
+    # A line of 10: qubits 6..9 good, the rest poor.
+    neighbours = {p: {q for q in (p - 1, p + 1) if 0 <= q < 10} for p in range(10)}
+    qubit_cost = {p: 0.001 if p >= 6 else 0.05 for p in range(10)}
+    coupler_cost = {frozenset((p, p + 1)): 0.002 if p >= 6 else 0.03 for p in range(9)}
+    assert good_regions(neighbours, qubit_cost, coupler_cost, 4, 1) == [[6, 7, 8, 9]]
+    # Five qubits: the good four and the cheaper way into them.
+    assert good_regions(neighbours, qubit_cost, coupler_cost, 5, 1) == [[5, 6, 7, 8, 9]]
+    # More qubits than there are: nothing.
+    assert good_regions(neighbours, qubit_cost, coupler_cost, 11, 1) == []
+    # A broken coupler splits the line: no region crosses it.
+    coupler_cost[frozenset((3, 4))] = math.inf
+    assert good_regions(neighbours, qubit_cost, coupler_cost, 7, 1) == []
+    for region in good_regions(neighbours, qubit_cost, coupler_cost, 3, 10):
+        assert set(region) <= set(range(4)) or set(region) <= set(range(4, 10))
+
+
+def test_compile_on_a_region_beats_the_move_where_the_wiring_is_poor():
+    qiskit = pytest.importorskip("qiskit")
+    from qiskit.circuit.random import random_circuit
+    from qiskit.providers.fake_provider import GenericBackendV2
+    from qiskit.transpiler import CouplingMap, InstructionProperties
+
+    from qevedo.compiler.qiskit import compile
+
+    # A 4 x 4 grid with one good corner of 6 qubits; everything else poor.
+    coupling = CouplingMap.from_grid(4, 4)
+    backend = GenericBackendV2(16, ["cz", "rz", "sx", "x"], coupling_map=coupling, seed=7)
+    target = backend.target
+    good = {0, 1, 2, 4, 5, 6}
+    for p in range(16):
+        error = 1e-4 if p in good else 2e-2
+        target.update_instruction_properties("sx", (p,), InstructionProperties(error=error))
+        target.update_instruction_properties("measure", (p,), InstructionProperties(error=error))
+    for a, b in coupling.get_edges():
+        error = 1e-3 if a in good and b in good else 5e-2
+        target.update_instruction_properties("cz", (a, b), InstructionProperties(error=error))
+    better = 0
+    for seed in range(4):
+        circuit = random_circuit(5, 6, max_operands=2, measure=True, seed=300 + seed)
+        moved = compile(circuit, backend, regions=0)
+        out = compile(circuit, backend)
+        assert _log_success(out, target) >= _log_success(moved, target)
+        better += _log_success(out, target) > _log_success(moved, target) + 1e-9
+        used = {out.find_bit(q).index for item in out.data for q in item.qubits}
+        assert len(used & good) >= 5
+        got, want = _distribution(qiskit, out), _distribution(qiskit, circuit)
+        for key in set(got) | set(want):
+            assert got.get(key, 0) == pytest.approx(want.get(key, 0), abs=1e-7)
+    assert better >= 2
+
+
+def test_regions_keep_observables_and_never_lose_on_ibm_snapshots():
+    fake = pytest.importorskip("qiskit_ibm_runtime.fake_provider")
+    import qiskit
+    from qiskit.circuit.random import random_circuit
+    from qiskit.quantum_info import SparsePauliOp, Statevector
+
+    from qevedo.compiler.qiskit import compile
+
+    better = 0
+    for snapshot in ("FakeTorino", "FakeSherbrooke"):
+        backend = getattr(fake, snapshot)()
+        for seed in range(3):
+            circuit = random_circuit(5, 5, max_operands=2, measure=True, seed=70 + seed)
+            moved = compile(circuit, backend, regions=0)
+            out = compile(circuit, backend)
+            before, after = _log_success(moved, backend.target), _log_success(out, backend.target)
+            assert after >= before
+            better += after > before
+            got, want = _distribution(qiskit, out), _distribution(qiskit, circuit)
+            for key in set(got) | set(want):
+                assert got.get(key, 0) == pytest.approx(want.get(key, 0), abs=1e-7)
+        # Unmeasured: the layout still moves an observable to the right qubits.
+        circuit = random_circuit(5, 4, max_operands=2, seed=90)
+        out = compile(circuit, backend)
+        used = sorted({out.find_bit(q).index for item in out.data for q in item.qubits})
+        observable = SparsePauliOp.from_list([("ZIIXY", 0.7), ("IZZII", -1.1), ("XXIIZ", 0.4)])
+        expected = Statevector(circuit).expectation_value(observable)
+        moved_observable = observable.apply_layout(out.layout)
+        # Simulate on the qubits used and the observable's, not all 133.
+        acted = {
+            i
+            for label in moved_observable.paulis
+            for i, c in enumerate(reversed(label.to_label()))
+            if c != "I"
+        }
+        keep = sorted(set(used) | acted)
+        small = {p: i for i, p in enumerate(keep)}
+        body = qiskit.QuantumCircuit(len(keep))
+        for item in out.data:
+            if item.operation.name != "barrier":
+                body.append(item.operation, [small[out.find_bit(q).index] for q in item.qubits])
+        reduced = SparsePauliOp.from_list(
+            [
+                ("".join(label.to_label()[::-1][p] for p in keep)[::-1], coeff)
+                for label, coeff in zip(moved_observable.paulis, moved_observable.coeffs)
+            ]
+        )
+        assert Statevector(body).expectation_value(reduced) == pytest.approx(expected, abs=1e-7)
+    assert better >= 3
+
+
+def test_regions_zero_is_the_move_alone():
+    pytest.importorskip("qiskit")
+    from qiskit.circuit.random import random_circuit
+    from qiskit.providers.fake_provider import GenericBackendV2
+    from qiskit.transpiler import CouplingMap
+
+    from qevedo.compiler.qiskit import compile
+
+    backend = GenericBackendV2(
+        12, ["cz", "rz", "sx", "x"], coupling_map=CouplingMap.from_ring(12), seed=5
+    )
+    circuit = random_circuit(4, 5, max_operands=2, measure=True, seed=8)
+    assert _relabelled(compile(circuit, backend, noise_aware=False), compile(circuit, backend, regions=0))

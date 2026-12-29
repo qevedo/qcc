@@ -18,6 +18,16 @@ single-qubit gates and readout) and a cost per coupler (its two-qubit gates,
 by direction), so the cost of a partial placement plus the cheapest each
 unplaced qubit and coupler could cost bounds every completion of it.
 
+A move keeps the circuit's wiring, and the wiring comes from a layout and a
+routing chosen by the couplings alone. :func:`good_regions` gives the
+compiler other places to start from: connected sets of a machine's qubits
+with good qubits and couplers, grown greedily from every qubit, so that the
+circuit can be compiled for each region as if it were the whole machine and
+the most likely to succeed kept. This is the variation-aware allocation of
+Tannu and Qureshi (arXiv:1805.10224), which compiles onto the machine's
+strongest subgraph, with every candidate scored after compilation, as in
+the noise-aware matching of Ji, Brandhofer and Polian (arXiv:2207.08205).
+
 This module knows nothing of Qiskit: ``cost(name, qubits)`` gives one gate's
 ``-log(1 - error)`` (``math.inf`` where the gate cannot run), and
 :mod:`qevedo.compiler.qiskit` builds it from a backend's ``Target``.
@@ -29,7 +39,7 @@ import math
 from collections import Counter
 from collections.abc import Callable, Iterable
 
-__all__ = ["best_placement", "placement_cost"]
+__all__ = ["best_placement", "good_regions", "placement_cost"]
 
 #: Search steps (partial placements tried) before the search stops and
 #: keeps the best placement found so far. Large enough to finish on every
@@ -40,6 +50,11 @@ STEP_LIMIT = 200_000
 #: A placement replaces the current one only if it costs less by more than
 #: this (in -log of the estimated success): ties keep the circuit in place.
 _MARGIN = 1e-12
+
+#: How much more a coupler weighs than a qubit when regions are grown: a
+#: compiled circuit has, per coupler it uses, a few times more two-qubit
+#: gates than it has readouts and single-qubit gates on a qubit.
+COUPLER_WEIGHT = 3.0
 
 Gate = tuple[str, tuple[int, ...]]
 
@@ -225,3 +240,65 @@ def _order(used: list[int], double: dict[tuple[int, int], Counter]) -> list[int]
             placed.add(q)
             left.discard(q)
     return order
+
+
+def good_regions(
+    neighbours: dict[int, Iterable[int]],
+    qubit_cost: dict[int, float],
+    coupler_cost: dict[frozenset[int], float],
+    size: int,
+    count: int = 1,
+    *,
+    coupler_weight: float = COUPLER_WEIGHT,
+) -> list[list[int]]:
+    """Up to ``count`` distinct connected sets of ``size`` machine qubits,
+    cheapest first, each as a sorted list.
+
+    ``qubit_cost`` prices each machine qubit and ``coupler_cost`` each
+    coupled pair (as a frozenset), both in ``-log(1 - error)`` of a typical
+    gate there (``math.inf``, or absent, where none can run). A region is
+    grown from every qubit in turn: it takes the outside qubit whose own
+    cost plus ``coupler_weight`` times its cheapest coupler into the region
+    is lowest, until it has ``size`` qubits; its price is the sum of what
+    it took. Qubits and couplers that cannot run are never taken. The
+    regions are candidates only: which one a circuit runs best on is
+    known once it is compiled there.
+    """
+    adjacent: dict[int, set[int]] = {p: set() for p in neighbours}
+    for p, others in neighbours.items():
+        for r in others:
+            adjacent[p].add(r)
+            adjacent.setdefault(r, set()).add(p)
+    usable = {p for p in adjacent if math.isfinite(qubit_cost.get(p, math.inf))}
+    if size < 1 or count < 1:
+        return []
+    found: dict[frozenset[int], float] = {}
+    for seed in sorted(usable):
+        region = {seed}
+        price = qubit_cost[seed]
+        # The cheapest way into the region of each qubit beside it.
+        frontier: dict[int, float] = {}
+
+        def reach(p: int) -> None:
+            for r in adjacent[p] & usable:
+                if r in region:
+                    continue
+                link = coupler_cost.get(frozenset((p, r)), math.inf)
+                if not math.isfinite(link):
+                    continue
+                offer = qubit_cost[r] + coupler_weight * link
+                if offer < frontier.get(r, math.inf):
+                    frontier[r] = offer
+
+        reach(seed)
+        while len(region) < size and frontier:
+            # Cheapest first, the lowest qubit among equals.
+            take = min(frontier, key=lambda r: (frontier[r], r))
+            price += frontier.pop(take)
+            region.add(take)
+            reach(take)
+        if len(region) == size:
+            key = frozenset(region)
+            found[key] = min(price, found.get(key, math.inf))
+    ranked = sorted(found, key=lambda key: (found[key], sorted(key)))
+    return [sorted(key) for key in ranked[:count]]
