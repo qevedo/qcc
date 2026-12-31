@@ -15,7 +15,7 @@ cargo run --release --example multicore -- 100 10 # compare multi-core mappers
 | module | what it does |
 |---|---|
 | `ir.rs` | the instruction list every pass works on; an instruction owns no heap memory in the usual case (known names are `&'static str`, up to three qubits and parameters inline) |
-| `device.rs` | compiling for a device whose qubits are not all coupled: optimize, lay out, route, optimize again; Pauli networks on the chip's pairs, of the whole circuit or window by window |
+| `device.rs` | compiling for a device whose qubits are not all coupled: optimize, lay out, route, optimize again; Pauli networks on the chip's pairs, of the whole circuit or window by window, on a region around the layout for chips beyond 128 qubits |
 | `passes.rs` | the default pipeline: lowering, phase folding, single-qubit merging, commutative cancellation, two-qubit block resynthesis |
 | `commuting_blocks.rs` | gathering two-qubit blocks on the same pair through gates that commute out of the way (before block resynthesis; `gather_blocks_counting` with a compilation's remembered CX counts); carrying the end of a block forward, or the start of one back, through single-qubit gates and commuting gates into the next block on its pair (`carry_through`, after resynthesis, on final results) |
 | `phase_folding.rs` | merging rotations that act on the same parity, however far apart |

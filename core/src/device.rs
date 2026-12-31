@@ -17,8 +17,8 @@ use crate::passes::{
     network_trials, on_the_same_pairs, read_again_late, settled, settles, with_and_without_network,
 };
 use crate::pauli_network::{
-    TreeCosts, dense_in_cx, merge_rotations, non_clifford_rotations, placement, promising_on_chip,
-    synthesize_on,
+    MAX_QUBITS, TreeCosts, dense_in_cx, merge_rotations, non_clifford_rotations, placement,
+    promising_on_chip, synthesize_on,
 };
 use crate::permutation::final_measurements;
 use crate::phase_folding::phase_folding;
@@ -347,15 +347,15 @@ fn compile_with(
     let direct = routings.iter().filter(|(i, _)| *i == 0).count();
     let mut on_chip = Vec::new();
     if let Some(lowered) = lowered {
-        on_chip = networks_on_chip(&lowered, logical, &jobs[..seeds], &graph, options);
+        let networks = |jobs: &[DeviceCircuit]| {
+            let layouts: Vec<Vec<usize>> = jobs.iter().map(|j| j.initial_layout.clone()).collect();
+            on_regions(&layouts, logical, &graph, |layouts, graph| {
+                networks_on_chip(&lowered, logical, layouts, graph, options)
+            })
+        };
+        on_chip = networks(&jobs[..seeds]);
         if seeds < jobs.len() {
-            on_chip.extend(networks_on_chip(
-                &lowered,
-                logical,
-                &jobs[seeds..],
-                &graph,
-                options,
-            ));
+            on_chip.extend(networks(&jobs[seeds..]));
         }
     }
     // The direct candidate is also cut into windows of a few dozen
@@ -460,14 +460,14 @@ fn compile_with(
 fn networks_on_chip(
     lowered: &[Instruction],
     logical: usize,
-    routed: &[DeviceCircuit],
+    routed: &[Vec<usize>],
     graph: &CouplingGraph,
     options: &SabreOptions,
 ) -> Vec<DeviceCircuit> {
     let mut layouts: Vec<Vec<usize>> = Vec::new();
-    for r in routed {
-        if !layouts.contains(&r.initial_layout) {
-            layouts.push(r.initial_layout.clone());
+    for layout in routed {
+        if !layouts.contains(layout) {
+            layouts.push(layout.clone());
         }
     }
     // Besides SABRE's layouts, placements chosen for the rotations
@@ -773,8 +773,37 @@ fn routed_window(
 
 /// The cheapest network of `window` placed by `at` over the pipeline's
 /// trials (`network_trials`) and both endings of `synthesize_on`, ranked as
-/// `networks_on_chip` ranks them, with where each logical qubit ends.
+/// `networks_on_chip` ranks them, with where each logical qubit ends. On a
+/// chip of more than [`REGIONS_ABOVE`] qubits, synthesized on the region
+/// around `at` (as [`on_regions`]); the windows are still routed on the
+/// whole chip, which routing a window on the region would give up (with
+/// both on the region, the 16-qubit QAOA with CZ kept 226 CZs, against 217
+/// routed whole and without networks).
 fn window_network(
+    window: &[Instruction],
+    at: &[usize],
+    graph: &CouplingGraph,
+    options: &SabreOptions,
+    trees: Option<&TreeCosts>,
+) -> Option<(usize, Vec<Instruction>, Vec<usize>)> {
+    if graph.qubits() > REGIONS_ABOVE {
+        let region = Region::around(graph, at, at.len() + REGION_MARGIN, MAX_QUBITS)?;
+        let local: Vec<usize> = at.iter().map(|&p| region.index(p)).collect();
+        let trees = TreeCosts::new(&region.graph);
+        let (estimate, instructions, ends) =
+            window_network_on(window, &local, &region.graph, options, trees.as_ref())?;
+        let instructions = instructions
+            .iter()
+            .map(|i| i.relabel(&region.qubits))
+            .collect();
+        let ends = ends.into_iter().map(|r| region.qubits[r]).collect();
+        return Some((estimate, instructions, ends));
+    }
+    window_network_on(window, at, graph, options, trees)
+}
+
+/// [`window_network`] on all of `graph`.
+fn window_network_on(
     window: &[Instruction],
     at: &[usize],
     graph: &CouplingGraph,
@@ -873,6 +902,202 @@ fn reversal(name: &str, params: &[f64]) -> Option<[M2; 4]> {
     ];
     let rebuilt = kron(&out[2], &out[3]) * forward * kron(&out[0], &out[1]);
     equal_up_to_phase4(&rebuilt, &reversed, 1e-9).then_some(out)
+}
+
+/// A connected part of a chip: `qubits[r]` is the chip's qubit for the
+/// part's qubit `r` (in the chip's order), and `graph` couples the part's
+/// qubits as the chip couples theirs.
+struct Region {
+    qubits: Vec<usize>,
+    graph: CouplingGraph,
+}
+
+impl Region {
+    /// The qubits of `layout`, joined by shortest paths where they are
+    /// apart, and then the nearest others, breadth first from those (each
+    /// qubit's neighbours in the chip's order), up to `size` qubits in all;
+    /// None if that takes more than `limit`.
+    fn around(
+        graph: &CouplingGraph,
+        layout: &[usize],
+        size: usize,
+        limit: usize,
+    ) -> Option<Region> {
+        let n = graph.qubits();
+        let mut inside = vec![false; n];
+        let mut frontier: Vec<usize> = Vec::new();
+        for &p in layout {
+            if !inside[p] {
+                inside[p] = true;
+                frontier.push(p);
+            }
+        }
+        let &first = layout.first()?;
+        // While some of the layout's qubits are apart from the first one's
+        // part, the shortest path from that part to the nearest of them.
+        loop {
+            let mut part = vec![false; n];
+            part[first] = true;
+            let mut queue = std::collections::VecDeque::from([first]);
+            while let Some(p) = queue.pop_front() {
+                for &q in graph.neighbours(p) {
+                    if inside[q] && !part[q] {
+                        part[q] = true;
+                        queue.push_back(q);
+                    }
+                }
+            }
+            if layout.iter().all(|&p| part[p]) {
+                break;
+            }
+            let mut previous = vec![usize::MAX; n];
+            let mut queue: std::collections::VecDeque<usize> =
+                (0..n).filter(|&p| part[p]).collect();
+            let mut reached = None;
+            'search: while let Some(p) = queue.pop_front() {
+                for &q in graph.neighbours(p) {
+                    if !part[q] && previous[q] == usize::MAX {
+                        previous[q] = p;
+                        if inside[q] {
+                            reached = Some(q);
+                            break 'search;
+                        }
+                        queue.push_back(q);
+                    }
+                }
+            }
+            // The chip is connected, so the search reaches the rest.
+            let mut p = previous[reached?];
+            while !part[p] {
+                inside[p] = true;
+                frontier.push(p);
+                p = previous[p];
+            }
+        }
+        let mut count = frontier.len();
+        while count < size.min(n) && !frontier.is_empty() {
+            let mut next = Vec::new();
+            'layer: for &p in &frontier {
+                for &q in graph.neighbours(p) {
+                    if count >= size {
+                        break 'layer;
+                    }
+                    if !inside[q] {
+                        inside[q] = true;
+                        next.push(q);
+                        count += 1;
+                    }
+                }
+            }
+            frontier = next;
+        }
+        if count > limit {
+            return None;
+        }
+        Region::of(graph, &inside)
+    }
+
+    /// The qubits marked `inside`, if the chip's couplings among them
+    /// connect them all.
+    fn of(graph: &CouplingGraph, inside: &[bool]) -> Option<Region> {
+        let qubits: Vec<usize> = (0..inside.len()).filter(|&p| inside[p]).collect();
+        let mut index = vec![usize::MAX; inside.len()];
+        for (r, &p) in qubits.iter().enumerate() {
+            index[p] = r;
+        }
+        let edges: Vec<(usize, usize)> = graph
+            .edges()
+            .iter()
+            .filter(|&&(a, b)| inside[a] && inside[b])
+            .map(|&(a, b)| (index[a], index[b]))
+            .collect();
+        let graph = CouplingGraph::new(qubits.len(), &edges).ok()?;
+        Some(Region { qubits, graph })
+    }
+
+    /// The part's qubit for chip qubit `p`, which must be in it.
+    fn index(&self, p: usize) -> usize {
+        self.qubits
+            .binary_search(&p)
+            .expect("a qubit of the region")
+    }
+
+    /// `circuit`, on the part's qubits, put back on the chip's.
+    fn lift(&self, circuit: DeviceCircuit) -> DeviceCircuit {
+        let on_chip = |layout: Vec<usize>| layout.into_iter().map(|r| self.qubits[r]).collect();
+        DeviceCircuit {
+            instructions: circuit
+                .instructions
+                .iter()
+                .map(|i| i.relabel(&self.qubits))
+                .collect(),
+            initial_layout: on_chip(circuit.initial_layout),
+            final_layout: on_chip(circuit.final_layout),
+        }
+    }
+}
+
+/// Chips of more qubits than this get their Pauli networks in regions
+/// ([`on_regions`], [`window_network`]): the networks' Pauli strings are
+/// bitsets of [`MAX_QUBITS`] qubits, and without regions a chip beyond them
+/// had none (IBM's 156-qubit Heron machines).
+const REGIONS_ABOVE: usize = MAX_QUBITS;
+
+/// Qubits a region has beyond the circuit's: a few spare qubits leave the
+/// network's placement room to move. Over the 32 benchmark circuits on
+/// `heavy_hex(8, 16)` (156 qubits), regions of 2, 4 and 6 more left 4193,
+/// 4226 and 4177 CZs (4352, 4342 and 4327 CXs), against 4742 (4982)
+/// without networks; twice the circuit's qubits, more time and no fewer
+/// (the 16-qubit Hamiltonian with CZ, 1064 → 1060 CZs, 5.9 → 9.7 s). Up
+/// to 16 qubits, 4 more keep the region within the dense table of
+/// spanning-tree costs (`TreeCosts`, 20 qubits).
+const REGION_MARGIN: usize = 4;
+
+/// `synthesize(layouts, graph)`, the candidates synthesized on the chip's
+/// pairs from `layouts` (`networks_on_chip`), on all of `graph`; on a chip
+/// of more than [`REGIONS_ABOVE`] qubits, on the region around each layout
+/// instead ([`Region::around`], [`REGION_MARGIN`] qubits more than the
+/// circuit's), layouts with the same region together, and put back on the
+/// chip's qubits. A network in a region is still a candidate like any
+/// other: the routed ones stay, and the cheapest is kept.
+///
+/// On IBM's 156-qubit layout (`heavy_hex(8, 16)`), the 8-qubit benchmark
+/// Hamiltonian went from 317 CZs (no network: the chip is beyond the
+/// bitsets) to 179, and the 16-qubit one from 1336 to 1064.
+fn on_regions(
+    layouts: &[Vec<usize>],
+    logical: usize,
+    graph: &CouplingGraph,
+    synthesize: impl Fn(&[Vec<usize>], &CouplingGraph) -> Vec<DeviceCircuit>,
+) -> Vec<DeviceCircuit> {
+    if graph.qubits() <= REGIONS_ABOVE {
+        return synthesize(layouts, graph);
+    }
+    let size = logical + REGION_MARGIN;
+    let mut groups: Vec<(Region, Vec<Vec<usize>>)> = Vec::new();
+    for layout in layouts {
+        let used = &layout[..logical];
+        let Some(region) = Region::around(graph, used, size, MAX_QUBITS) else {
+            continue;
+        };
+        let local: Vec<usize> = layout
+            .iter()
+            .take(logical)
+            .map(|&p| region.index(p))
+            .collect();
+        match groups.iter_mut().find(|(r, _)| r.qubits == region.qubits) {
+            Some((_, layouts)) => layouts.push(local),
+            None => groups.push((region, vec![local])),
+        }
+    }
+    groups
+        .iter()
+        .flat_map(|(region, layouts)| {
+            synthesize(layouts, &region.graph)
+                .into_iter()
+                .map(|c| region.lift(c))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1351,5 +1576,210 @@ mod tests {
             (vec![0, 1, 2], vec![0, 1, 2])
         );
         assert_eq!(out.instructions.len(), 2);
+    }
+
+    /// A 12 × 12 grid: more qubits than the Pauli networks' bitsets hold
+    /// ([`MAX_QUBITS`]).
+    fn large_grid() -> Vec<(usize, usize)> {
+        CouplingGraph::grid(12, 12).edges().to_vec()
+    }
+
+    /// Checks that `out`, on a chip's qubits, is `circuit` (on `n` logical
+    /// qubits) placed by `out`'s initial layout, with each state left where
+    /// its final layout says, on just the qubits either uses.
+    fn agrees_on_the_qubits_it_uses(circuit: &[Instruction], n: usize, out: &DeviceCircuit) {
+        let mut used: Vec<usize> = out
+            .instructions
+            .iter()
+            .flat_map(|i| i.qubits.iter().copied())
+            .chain(out.initial_layout[..n].iter().copied())
+            .chain(out.final_layout[..n].iter().copied())
+            .collect();
+        used.sort_unstable();
+        used.dedup();
+        let k = used.len();
+        assert!(k <= 12, "{k} qubits used");
+        let size = used.last().map_or(0, |&p| p + 1);
+        let mut index = vec![usize::MAX; size];
+        for (r, &p) in used.iter().enumerate() {
+            index[p] = r;
+        }
+        let instructions: Vec<Instruction> =
+            out.instructions.iter().map(|i| i.relabel(&index)).collect();
+        let start: Vec<usize> = out.initial_layout[..n].iter().map(|&p| index[p]).collect();
+        let end: Vec<usize> = out.final_layout[..n].iter().map(|&p| index[p]).collect();
+        let placed: Vec<Instruction> = circuit.iter().map(|i| i.relabel(&start)).collect();
+        let mut from: Vec<usize> = (0..k).collect();
+        let mut taken = vec![false; k];
+        for q in 0..n {
+            from[start[q]] = end[q];
+            taken[end[q]] = true;
+        }
+        // Qubits the circuit does not use start in |0⟩ and may be left
+        // anywhere, in any order: give them the free places in order, and
+        // compare only the columns where they start in |0⟩.
+        let mut free = (0..k).filter(|&p| !taken[p]);
+        for p in 0..k {
+            if !start.contains(&p) {
+                from[p] = free.next().expect("a free qubit");
+            }
+        }
+        let spare: usize = (0..k)
+            .filter(|p| !start.contains(p))
+            .map(|p| 1 << (k - 1 - p))
+            .sum();
+        let columns = |u: Vec<Vec<_>>| -> Vec<Vec<_>> {
+            u.into_iter()
+                .map(|row| {
+                    row.into_iter()
+                        .enumerate()
+                        .filter(|(j, _)| j & spare == 0)
+                        .map(|(_, x)| x)
+                        .collect()
+                })
+                .collect()
+        };
+        assert!(dense_equal_up_to_phase(
+            &columns(circuit_unitary(&moved_back(instructions, &from), k)),
+            &columns(circuit_unitary(&placed, k)),
+            1e-7
+        ));
+    }
+
+    #[test]
+    fn regions_hold_their_layout_and_are_connected() {
+        let graph = CouplingGraph::grid(12, 12);
+        let mut rng = Rng::new(51);
+        for _ in 0..60 {
+            let k = 1 + rng.below(6);
+            let mut layout: Vec<usize> = Vec::new();
+            // Near one another, or anywhere on the chip.
+            let near = rng.below(2) == 0;
+            while layout.len() < k {
+                let p = if near {
+                    52 + rng.below(30)
+                } else {
+                    rng.below(144)
+                };
+                if !layout.contains(&p) {
+                    layout.push(p);
+                }
+            }
+            let size = k + rng.below(6);
+            let region = Region::around(&graph, &layout, size, MAX_QUBITS).unwrap();
+            let r = region.qubits.len();
+            assert!(r >= size && r <= MAX_QUBITS);
+            assert!(region.qubits.windows(2).all(|w| w[0] < w[1]));
+            for &p in &layout {
+                assert_eq!(region.qubits[region.index(p)], p);
+            }
+            // `CouplingGraph::new` checked it connected; its couplings are
+            // the chip's.
+            for a in 0..r {
+                for b in 0..r {
+                    assert_eq!(
+                        region.graph.coupled(a, b),
+                        graph.coupled(region.qubits[a], region.qubits[b])
+                    );
+                }
+            }
+        }
+        // Qubits next to one another get exactly `size`, the nearest first.
+        let region = Region::around(&graph, &[0, 1, 13], 5, MAX_QUBITS).unwrap();
+        assert_eq!(region.qubits.len(), 5);
+        assert!(region.qubits.iter().all(|&p| graph.distance(p, 0) <= 2));
+        // Opposite corners connect through a shortest path (23 qubits).
+        let region = Region::around(&graph, &[0, 143], 2, MAX_QUBITS).unwrap();
+        assert_eq!(region.qubits.len(), 23);
+        assert!(Region::around(&graph, &[0, 143], 2, 22).is_none());
+    }
+
+    #[test]
+    fn networks_on_a_chip_beyond_the_bitsets_are_synthesized_in_regions() {
+        // Before regions, a chip of more than 128 qubits had no networks
+        // at all (`synthesize_on` and `placement` need its qubits in a
+        // bitset): on IBM's 156-qubit Heron, the 8-qubit benchmark
+        // Hamiltonian kept 317 CZs, against 186 on a region of 16 qubits.
+        let edges = large_grid();
+        let graph = CouplingGraph::new(144, &edges).unwrap();
+        let options = SabreOptions {
+            trials: 4,
+            ..routing_options()
+        };
+        let mut rng = Rng::new(53);
+        let (mut networks, mut windows) = (0, 0);
+        for native in [["rz", "sx", "x", "cx"], ["rz", "sx", "x", "cz"]] {
+            let native: Vec<String> = native.iter().map(|g| g.to_string()).collect();
+            for _ in 0..3 {
+                let n = 5;
+                let circuit = random_circuit(&mut rng, n, 24);
+                let Some(lowered) = lowered_to_cx(&circuit, &native) else {
+                    continue;
+                };
+                // Together, and apart (joined through 61, 72 and 85).
+                let layouts = vec![vec![65, 66, 67, 78, 79], vec![60, 62, 84, 86, 63]];
+                assert!(networks_on_chip(&lowered, n, &layouts, &graph, &options).is_empty());
+                let found = on_regions(&layouts, n, &graph, |layouts, graph| {
+                    networks_on_chip(&lowered, n, layouts, graph, &options)
+                });
+                for out in &found {
+                    for inst in out.instructions.iter().filter(|i| i.qubits.len() == 2) {
+                        assert!(graph.coupled(inst.qubits[0], inst.qubits[1]), "{inst:?}");
+                    }
+                    agrees_on_the_qubits_it_uses(&lowered, n, out);
+                }
+                networks += found.len();
+                // A window synthesized as a network around where its
+                // qubits are, on the chip's qubits.
+                let at = &layouts[0];
+                if let Some((_, instructions, ends)) =
+                    window_network(&lowered, at, &graph, &options, None)
+                {
+                    let out = DeviceCircuit {
+                        instructions,
+                        initial_layout: at.clone(),
+                        final_layout: ends,
+                    };
+                    agrees_on_the_qubits_it_uses(&lowered, n, &out);
+                    windows += 1;
+                }
+            }
+        }
+        assert!(networks > 0 && windows > 0, "{networks} {windows}");
+    }
+
+    #[test]
+    fn circuits_on_a_chip_beyond_the_bitsets_agree_up_to_their_layouts() {
+        let edges = large_grid();
+        let device = Device {
+            qubits: 144,
+            edges: &edges,
+            directed: false,
+        };
+        let options = SabreOptions {
+            trials: 4,
+            ..routing_options()
+        };
+        let mut rng = Rng::new(55);
+        for native in [["rz", "sx", "x", "cx"], ["rz", "sx", "x", "cz"]] {
+            let native: Vec<String> = native.iter().map(|g| g.to_string()).collect();
+            for _ in 0..3 {
+                let n = 5;
+                let circuit = random_circuit(&mut rng, n, 30);
+                let out =
+                    compile_for_device(circuit.clone(), native.clone(), &device, &options).unwrap();
+                for inst in &out.instructions {
+                    assert!(native.iter().any(|g| inst.name == *g), "{inst:?}");
+                    if inst.qubits.len() == 2 {
+                        let (a, b) = (inst.qubits[0], inst.qubits[1]);
+                        assert!(
+                            edges.contains(&(a, b)) || edges.contains(&(b, a)),
+                            "{inst:?}"
+                        );
+                    }
+                }
+                agrees_on_the_qubits_it_uses(&circuit, n, &out);
+            }
+        }
     }
 }

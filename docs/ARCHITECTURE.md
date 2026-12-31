@@ -428,6 +428,17 @@ qubits (`core/src/device.rs`):
    lowest estimates go through step 4 beside the others. The networks' final Cliffords on the chip are priced
    by counting gates, with lower bounds that skip pairs that cannot win,
    and only the chosen pair's gates are made (0.4.23).
+7. On a chip of more than 128 qubits (IBM's 156-qubit Heron machines and
+   the 133-qubit Torino), the Pauli strings of steps 5 and 6, bitsets of
+   128 qubits, do not fit the chip; since 0.4.34 they are synthesized on a
+   region instead (`Region`, `on_regions` in `core/src/device.rs`): the
+   layout's qubits joined by shortest paths where they are apart, then the
+   nearest others breadth first, up to 4 more qubits than the circuit's.
+   Step 5 takes the region around each initial layout, and each window of
+   step 6 the region around where its qubits are; the windows are still
+   routed on the whole chip. Before, such a chip had only the routed
+   candidates: on `heavy_hex(8, 16)` the 8-qubit benchmark Hamiltonian
+   kept 317 CZs, now 179 (`benchmarks/compilation/large.py`).
 
 The result is a circuit on a register `q` of the device's qubits;
 `Circuit.initial_layout` and `Circuit.output_permutation` say on which

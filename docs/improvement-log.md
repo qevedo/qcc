@@ -8,6 +8,62 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2026-12-31 — Pauli networks on machines beyond 128 qubits (0.4.34)
+
+**What.** `core/src/device.rs`: on a chip of more than 128 qubits
+(`REGIONS_ABOVE`, the width of the Pauli networks' bitsets), the chip's
+Pauli networks are synthesized on a region instead of the whole chip.
+`Region::around` takes the layout's qubits, joins them by shortest paths
+where they are apart, and adds the nearest others breadth first up to 4
+more qubits than the circuit's (`REGION_MARGIN`). The networks of the
+whole circuit (`networks_on_chip`) run through `on_regions`, one region
+per initial layout (layouts with the same region together); each
+window's network (`window_network`) runs on the region around where the
+window's qubits are, while the windows themselves are still routed on
+the whole chip. Every result is put back on the chip's qubits
+(`Region::lift`) and competes with the routed candidates as before. New
+`benchmarks/compilation/large.py`: the benchmark's circuits on IBM's
+156-qubit Heron layout (`heavy_hex(8, 16)`), QCC and Qiskit level 3,
+checked on the qubits each output uses.
+
+**Why.** Next 0 of experiments.md: on all 156 qubits of FakeFez the
+8-qubit Hamiltonian needed 322 CZs, on a region of 8–12 of its qubits
+184. The cause: `placement` and `synthesize_on` return nothing for a
+chip of more than `MAX_QUBITS` (128) qubits, so on the Heron machines
+(156 qubits) and Torino (133) QCC had none of its chip networks or
+network windows, only routing; the 0.4.33 bridge regions were working
+around that from outside the core.
+
+**Measured** (4-vCPU Xeon VM, Qiskit 2.6.0; `large.py` run with 0.4.33's
+PyPI wheel and with this build, each alone). Summed two-qubit gates over
+the 32 circuits: CX 4982 → 4341 (Qiskit 5246), CZ 4742 → 4226 (Qiskit
+5306); geometric mean against Qiskit 0.962× → 0.870× (CX), 0.914× →
+0.832× (CZ). Hamiltonian-8 CX 329 → 186, CZ 317 → 179; Hamiltonian-16
+1458 → 1083, 1336 → 1064; Clifford+T-8 235 → 159, 233 → 166; adders and
+QFT-8 a few fewer. No row has more two-qubit gates; 4 have more gates in
+all for fewer two-qubit ones. Time summed: CX 1.84 → 5.71 s, CZ 7.84 →
+13.36 s (Hamiltonian-16 CZ 3.20 → 6.59 s). `calibrated.py`: QCC moved
+(`regions=0`) Fez 0.318 → 0.356, Torino 0.188 → 0.226, Marrakesh 0.411 →
+0.446, Kingston 0.480 → 0.509 in geometric mean of the estimated
+success; the default (with the bridge's regions) unchanged but Kingston
+0.514 → 0.515 (4 rows better, none worse); Sherbrooke (127 qubits)
+unchanged. `check.py` identical: chips of 128 qubits or fewer take the
+old path. Rust tests 165 (3 new: regions hold their layout and are
+connected; networks and windows on a 12 × 12 grid found in regions and
+equivalent; whole compilations on it equivalent), each mutation-checked
+(ends of a window not mapped back, final layout not lifted). Python 380
+passed, 4 skipped.
+
+**Learned.** Routing the windows on the region as well lost rows
+(QAOA-16 CZ 217 → 226): the routed windows on the whole chip had been
+winning. Regions on the 120- and 127-qubit machines were 8.5× faster
+but lost gates on several rows, so they stay above 128 only. Margins of
+2, 4 and 6 qubits differ by a few rows either way.
+
+**Next.** Regions or a faster path for the 65–128-qubit machines without
+losing rows; the bridge's regions' time now that the whole machine has
+networks (`regions=1`); the 16-qubit Hamiltonian's time on the Heron.
+
 ## 2026-12-29 — Compiled for the machine's best regions (0.4.33)
 
 **What.** `qevedo.compiler.qiskit.compile(circuit, backend)`, for a
