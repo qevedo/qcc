@@ -1111,8 +1111,9 @@ as-built rows show (0.691× and 0.849× summed).
 with {rz, sx, x, cx} and {rz, sx, x, cz} and no calibration: QCC alone
 and Qiskit's `transpile` at level 3 (seed 1), each output checked as
 `device.py` checks it, simulated on the qubits it uses (all 64 pass).
-`results/large.csv`; the same script run with 0.4.33's wheel from PyPI
-wrote `results/large-0.4.33.csv`. 4-vCPU Xeon VM, Qiskit 2.6.0, one
+`results/large.csv`; the same script run with the wheels of 0.4.33 and
+0.4.34 from PyPI wrote `results/large-0.4.33.csv` and
+`results/large-0.4.34.csv`. 4-vCPU Xeon VM, Qiskit 2.6.0, one
 compilation per row, each run alone.
 
 Until 0.4.33, QCC had none of its Pauli networks on a chip of more than
@@ -1122,43 +1123,64 @@ region of 16 of its qubits needed 186. Since 0.4.34 the networks of the
 whole circuit and of each window are synthesized on a region around the
 layout (the layout's qubits joined by shortest paths, then the nearest
 others, 4 more than the circuit's; `Region` in `core/src/device.rs`),
-and the windows are still routed on the whole chip. Two-qubit / all gates:
+and the windows are still routed on the whole chip (0.4.34 against
+0.4.33: CX 4982 → 4341, CZ 4742 → 4226 summed; see
+`results/large-0.4.33.csv`).
 
-| circuit | qubits | CX: QCC 0.4.33 | QCC | Qiskit | CZ: QCC 0.4.33 | QCC | Qiskit |
+Since 0.4.35, on a chip at least 4 times the circuit's size, SABRE's
+layout search also starts 8 trials from compact layouts (the circuit's
+qubits on the chip qubits nearest a random one, in a random order;
+`compact_layout_and_route` in `core/src/routing/sabre.rs`), as Qiskit's
+`SabreLayout` adds a trial from `DenseLayout`. SABRE's usual random
+starts spread a 16-qubit circuit over the 156 qubits, and its
+forward–backward passes do not always bring it together. The best
+compact routing is one more candidate, with the chip's networks and
+windows from its layout, ranked apart from the others, so it can only add
+a cheaper result. Two-qubit / all gates:
+
+| circuit | qubits | CX: QCC 0.4.34 | QCC | Qiskit | CZ: QCC 0.4.34 | QCC | Qiskit |
 |---|---|---|---|---|---|---|---|
-| QFT | 8 | 81 / 133 | 73 / 147 | 85 / 263 | 81 / 328 | 72 / 295 | 89 / 458 |
-| QFT | 16 | 353 / 520 | 352 / 550 | 352 / 1354 | 353 / 1378 | 353 / 1378 | 376 / 2015 |
-| QAOA | 8 | 98 / 207 | 98 / 207 | 99 / 227 | 86 / 350 | 86 / 350 | 99 / 445 |
-| QAOA | 16 | 227 / 451 | 227 / 451 | 211 / 494 | 217 / 832 | 217 / 832 | 217 / 969 |
+| QFT | 8 | 73 / 147 | 73 / 147 | 85 / 263 | 72 / 295 | 72 / 295 | 89 / 458 |
+| QFT | 16 | 352 / 550 | 352 / 550 | 352 / 1354 | 353 / 1378 | 353 / 1378 | 376 / 2015 |
+| QAOA | 8 | 98 / 207 | 96 / 234 | 99 / 227 | 86 / 350 | 86 / 350 | 99 / 445 |
+| QAOA | 16 | 227 / 451 | 207 / 433 | 211 / 494 | 217 / 832 | 190 / 767 | 217 / 969 |
 | Quantum Volume | 8 | 111 / 511 | 111 / 511 | 111 / 582 | 111 / 697 | 111 / 697 | 111 / 731 |
 | Quantum Volume | 16 | 825 / 2817 | 825 / 2817 | 846 / 3251 | 825 / 4159 | 825 / 4159 | 846 / 4485 |
 | GHZ | 8 | 7 / 10 | 7 / 10 | 7 / 10 | 7 / 45 | 7 / 45 | 7 / 45 |
 | GHZ | 16 | 15 / 18 | 15 / 18 | 15 / 18 | 15 / 93 | 15 / 93 | 15 / 93 |
 | Heisenberg | 8 | 84 / 267 | 84 / 267 | 84 / 356 | 84 / 397 | 84 / 397 | 84 / 464 |
 | Heisenberg | 16 | 180 / 559 | 180 / 559 | 180 / 760 | 180 / 868 | 180 / 868 | 180 / 992 |
-| Adder | 8 | 56 / 161 | 46 / 139 | 70 / 189 | 52 / 223 | 45 / 213 | 70 / 319 |
-| Adder | 16 | 177 / 390 | 176 / 385 | 166 / 450 | 145 / 614 | 133 / 579 | 166 / 745 |
-| Clifford+T | 8 | 235 / 510 | 159 / 397 | 249 / 561 | 233 / 847 | 166 / 727 | 251 / 963 |
-| Clifford+T | 16 | 746 / 1261 | 719 / 1313 | 787 / 1457 | 700 / 2346 | 689 / 2488 | 799 / 2938 |
-| Hamiltonian | 8 | 329 / 691 | 186 / 401 | 434 / 903 | 317 / 1124 | 179 / 747 | 440 / 1783 |
-| Hamiltonian | 16 | 1458 / 2151 | 1083 / 2102 | 1550 / 2650 | 1336 / 4497 | 1064 / 4135 | 1556 / 5756 |
+| Adder | 8 | 46 / 139 | 46 / 139 | 70 / 189 | 45 / 213 | 45 / 213 | 70 / 319 |
+| Adder | 16 | 176 / 385 | 142 / 350 | 166 / 450 | 133 / 579 | 133 / 579 | 166 / 745 |
+| Clifford+T | 8 | 159 / 397 | 159 / 397 | 249 / 561 | 166 / 727 | 166 / 727 | 251 / 963 |
+| Clifford+T | 16 | 719 / 1313 | 719 / 1313 | 787 / 1457 | 689 / 2488 | 689 / 2488 | 799 / 2938 |
+| Hamiltonian | 8 | 186 / 401 | 186 / 401 | 434 / 903 | 179 / 747 | 179 / 747 | 440 / 1783 |
+| Hamiltonian | 16 | 1083 / 2102 | 1083 / 2102 | 1550 / 2650 | 1064 / 4135 | 1031 / 3953 | 1556 / 5756 |
 
-Summed two-qubit gates: CX 4982 → 4341 (Qiskit 5246), CZ 4742 → 4226
-(Qiskit 5306); geometric mean against Qiskit 0.962× → 0.870× (CX) and
-0.914× → 0.832× (CZ) in two-qubit gates, 0.755× and 0.782× in all gates.
-No row has more two-qubit gates than with 0.4.33; four have more gates in
-all for fewer two-qubit ones (QFT-8 and QFT-16 and Clifford+T-16 with CX,
-Clifford+T-16 with CZ). Two rows are still above Qiskit, with CX: QAOA-16
-(227 against 211) and the 16-qubit adder (176 against 166). The cost is
-time: summed over the 32 circuits, CX 1.84 → 5.71 s and CZ 7.84 →
-13.36 s (Qiskit 0.89 and 1.00 s), the most on the 16-qubit
-Hamiltonian (CZ 3.20 → 6.59 s).
+Summed two-qubit gates: CX 4341 → 4285 (Qiskit 5246), CZ 4226 → 4166
+(Qiskit 5306); geometric mean against Qiskit 0.870× → 0.853× (CX) and
+0.832× → 0.823× (CZ) in two-qubit gates, 0.755× and 0.776× in all gates.
+No row has more two-qubit gates than with 0.4.34; one has more gates in
+all for fewer two-qubit ones (QAOA-8 with CX, 98 / 207 → 96 / 234). No
+row is above Qiskit in two-qubit gates any more: QAOA-16 with CX is 207
+against 211, the 16-qubit adder 142 against 166. The cost is time:
+summed over the 32 circuits, CX 3.81 → 5.86 s and CZ 9.75 → 15.54 s
+(Qiskit 0.67 and 0.72 s; medians 79 → 118 ms and 226 → 343 ms), the
+most on the 16-qubit Hamiltonian with CZ (5.03 → 8.17 s), from the
+networks of the compact layouts.
 
-Machines of 128 qubits or fewer are unchanged (the 120-qubit Nighthawk,
-the 127-qubit Eagle): their networks run on the whole chip, which takes
-seconds per circuit there. Regions on them too were several times faster
-but lost two-qubit gates on several circuits in a trial run, so they are
-not used there (see `docs/experiments.md`, 2026-12-31).
+Machines of 65 to 128 qubits (the 120-qubit Nighthawk, the 127-qubit
+Eagle) have neither the regions nor the compact starts: their networks
+run on the whole chip, which takes seconds per circuit there. Regions on
+them too were several times faster but lost two-qubit gates on several
+circuits in a trial run, and the compact starts there tripled the time
+on FakeSherbrooke (`calibrated.py`, 51.7 → 155.2 s for the 16 circuits),
+so neither is used there (see `docs/experiments.md`, 2026-12-31 and
+2027-01-02). Chips of up to 64 qubits have the compact starts for
+circuits of up to a quarter of their size: on the 19-qubit chip, the
+3- and 4-qubit circuits of `small.py`, where 9 of 30 rows (CX and CZ)
+got fewer two-qubit gates and none more (`check.py`'s 8- and 16-qubit
+circuits are unchanged).
 
 ## A machine's calibration
 
@@ -1191,13 +1213,25 @@ Geometric mean of the estimated success over the 16 circuits:
 
 | snapshot | QCC in place | QCC moved (0.4.32) | QCC (0.4.33) | QCC in place + VF2PostLayout | Qiskit level 3 | QCC rows better / worse than moved | QCC rows above Qiskit |
 |---|---|---|---|---|---|---|---|
-| FakeFez | 0.168 | 0.356 | 0.377 | 0.356 | 0.276 | 10 / 0 | 14 of 16 |
-| FakeTorino | 0.127 | 0.226 | 0.247 | 0.226 | 0.157 | 14 / 0 | 15 of 16 |
-| FakeMarrakesh | 0.208 | 0.446 | 0.502 | 0.446 | 0.379 | 10 / 0 | 14 of 16 |
-| FakeKingston | 0.375 | 0.509 | 0.515 | 0.509 | 0.430 | 8 / 0 | 14 of 16 |
+| FakeFez | 0.163 | 0.358 | 0.378 | 0.358 | 0.276 | 9 / 0 | 14 of 16 |
+| FakeTorino | 0.104 | 0.232 | 0.249 | 0.232 | 0.157 | 13 / 0 | 15 of 16 |
+| FakeMarrakesh | 0.072 | 0.426 | 0.502 | 0.426 | 0.379 | 11 / 0 | 14 of 16 |
+| FakeKingston | 0.382 | 0.508 | 0.515 | 0.508 | 0.430 | 8 / 0 | 14 of 16 |
 | FakeSherbrooke | 0.054 | 0.060 | 0.115 | 0.060 | 0.072 | 16 / 0 | 13 of 16 |
 
-These are 0.4.34's numbers. With 0.4.33 (the same script, the previous
+These are 0.4.35's numbers. 0.4.34 (the previous `results/calibrated.csv`)
+had 0.168 / 0.356 / 0.377 on Fez, 0.127 / 0.226 / 0.247 on Torino,
+0.208 / 0.446 / 0.502 on Marrakesh and 0.375 / 0.509 / 0.515 on Kingston
+(in place / moved / default), Sherbrooke the same. The compact layout
+starts of 0.4.35 (A large machine, above) leave the core fewer two-qubit
+gates on 18 of the 64 Heron rows once moved and more on none, but a
+core's layout chosen by couplings alone can move to worse qubits: 14 of
+those rows have a higher estimate once moved and 5 a lower one, so
+Marrakesh's moved mean fell 0.446 → 0.426. The default, which also
+compiles the regions and keeps the best estimate, has 5 rows higher and 2
+lower (Marrakesh QFT-8 −0.0712 → −0.0715, Kingston Clifford+T-16
+−0.664 → −0.691, where a region's 740 CZs now win over the whole
+machine's 668), and about the same means. With 0.4.33 (the same script, the previous
 `results/calibrated.csv`), QCC in place and moved were lower on the four
 machines of more than 128 qubits (Fez 0.138 and 0.318, Torino 0.108 and
 0.188, Marrakesh 0.186 and 0.411, Kingston 0.354 and 0.480), which had no
@@ -1225,11 +1259,12 @@ the two-qubit gates of QCC in place summed over the 16 circuits went
 4703 → 4267 on Kingston.
 
 The cost is time. Summed over the 16 circuits, the moved output took
-11.8 s on Fez (10.7, 11.5 and 13.0 s on Torino, Marrakesh and Kingston;
-with 0.4.33 8.1, 7.8, 8.5 and 9.4 s) and the default 44.5 s (45.8, 46.6,
-44.4 s), about 4×; on Sherbrooke, whose whole machine is slow to compile
-for, 75.5 → 113.9 s. Qiskit took
-0.5–0.7 s. `regions=1` or `regions=0` trade estimate for time. The
+15.4 s on Fez (14.9, 15.8 and 18.5 s on Torino, Marrakesh and Kingston;
+0.4.34's wheel in the same session, on a machine not quite idle, 11.6,
+9.9, 14.9 and 10.7 s) and the default 41.4 s (46.0, 47.8, 46.7 s; 0.4.34
+37.7, 48.8, 60.6, 37.1 s), about 3×; on Sherbrooke, whose whole machine
+is slow to compile for, 63.0 s moved and 97.6 s by default (0.4.34 51.7
+and 77.4 s, the same outputs). Qiskit took 0.4–0.6 s. `regions=1` or `regions=0` trade estimate for time. The
 placement searches of a row take a median of 27 ms together (at most
 0.20 s). Past about 60 qubits a search can stop at its step limit
 (200 000) with the best placement found so far: the 64-qubit GHZ circuit

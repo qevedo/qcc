@@ -375,7 +375,16 @@ qubits (`core/src/device.rs`):
 2. The layout: if the pairs the circuit's gates use fit the coupling graph,
    a layout that needs no SWAP (`core/src/routing/perfect.rs`, a subgraph
    search like Qiskit's VF2Layout); otherwise SABRE's forward–backward
-   search over 32 random starts.
+   search over 32 random starts. On a chip at least 4 times the circuit's
+   size (up to 64 qubits, or beyond 128), also 8 compact starts, the
+   circuit's qubits on the chip qubits nearest a random one
+   (`compact_layout_and_route`, since 0.4.35; Qiskit's `SabreLayout` adds a
+   `DenseLayout` start for the same reason): random starts spread a small
+   circuit over a large chip. The best compact routing goes through steps
+   4–6 as one more candidate, with networks and windows from its own
+   layout, ranked apart from the others (`compact_candidates` in
+   `core/src/device.rs`); on IBM's 156-qubit layout the 16-qubit adder
+   went 176 → 142 CXs (`benchmarks/compilation/large.py`).
 3. Routing with SABRE, where a SWAP right after a block on the same pair
    counts for what it costs once merged into the block, as in NASSC (Liu,
    Li and Zhou, HPCA 2022): after a CX one CNOT, after a generic block none.

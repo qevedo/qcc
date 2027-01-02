@@ -17,25 +17,30 @@ stated) and only comparable within that run.
 
 In priority order. Replace this list at the end of each run.
 
-0. **Large machines, what is left** (2026-12-31; regions shipped in
-   0.4.34 for chips of more than 128 qubits, see **Worked**;
-   `benchmarks/compilation/large.py`). (a) The 120- and 127-qubit machines
-   (Nighthawk Miami, Eagle Sherbrooke) still synthesize networks on the
-   whole chip: seconds per circuit (Miami 92.8 s, Sherbrooke 70.0 s for
-   the 16 benchmark circuits; Sherbrooke Hamiltonian-16 20 s). Regions
-   there were 8.5× faster but lost rows (see Didn't work); untried: both
-   (regions as extra candidates, the whole chip only for the circuits
-   where it won before: needs a predictor), or a larger margin there. (b)
-   Now that the whole Heron has networks, the bridge's calibrated regions
-   (0.4.33) add little on the four Heron snapshots (`calibrated.py`:
-   moved 0.356 / 0.226 / 0.446 / 0.509 against the default 0.377 / 0.247 /
-   0.502 / 0.515) for about 4× the time; measure `regions=1` and n + 2
-   alone again. (c) The 16-qubit Hamiltonian on the Heron takes 6.6 s with
-   CZ (3.2 s before): its placement and synthesis on a 20-qubit region
-   with every window's region rebuilt; a region cache per layout, or one
-   region for all the windows. (d) Rows above Qiskit on `large.py`, CX:
-   QAOA-16 227 against 211, adder-16 176 against 166 (SABRE's layout on a
-   large chip: a layout search confined to a region, VF2-like).
+0. **Large machines, what is left** (2026-12-31, 2027-01-02; regions
+   shipped in 0.4.34 for chips of more than 128 qubits, compact layout
+   starts in 0.4.35 for chips of at least 4× the circuit, at most 64 or
+   beyond 128 qubits, see **Worked**; `benchmarks/compilation/large.py`).
+   (a) The 120- and 127-qubit machines (Nighthawk Miami, Eagle
+   Sherbrooke) have neither: their networks and windows run on the
+   whole chip (seconds per circuit: Miami 92.8 s, Sherbrooke 70.0 s for
+   the 16 benchmark circuits). Regions there were 8.5× faster but lost
+   rows; the compact starts there tripled the time (see Didn't work,
+   2027-01-02). Untried: windows' networks in regions on those chips
+   (the Clifford+T-16 cost), then the compact starts; regions as extra
+   candidates with a predictor. (b) The bridge's calibrated regions
+   (0.4.33) add little on Heron (`calibrated.py` moved 0.358 / 0.232 /
+   0.426 / 0.508 against the default 0.378 / 0.249 / 0.502 / 0.515) for
+   about 3× the time; measure `regions=1` and n + 2 alone again. (c)
+   The 16-qubit Hamiltonian on the Heron takes 8.2 s with CZ (5.0 s with
+   0.4.34): a region cache per layout, or one region for all the
+   windows. (d) Done 2027-01-02: no `large.py` row is above Qiskit in
+   two-qubit gates; left: QAOA-8 CX 96 / 234 gates against Qiskit's 99 /
+   227, and the compact candidates' time (1.5×). (e) Compact starts on
+   chips 2–3× the circuit (the 19-qubit chip with 8-qubit circuits,
+   `device.py`), untried. (f) A layout chosen by couplings alone can move
+   to worse qubits (Kingston Clifford+T-16 −0.664 → −0.691 in 0.4.35):
+   noise-aware starts (balls grown by error) through the bridge.
 0. **Measured circuits, what is left** (2026-12-25; the split shipped,
    see **Worked**; `benchmarks/compilation/measured.py`). (a) On a chip, a
    qubit that is only measured, numbered after every qubit the body uses,
@@ -205,6 +210,7 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 | Date | Version | Change | Effect |
 |---|---|---|---|
+| 2027-01-02 | 0.4.35 | Compact layout starts on large chips (`compact_layout_and_route`, `compact_layout` in `core/src/routing/sabre.rs`; `compact_candidates`, `COMPACT_ABOVE` = 4, `COMPACT_TRIALS` = 8, `COMPACT_WHOLE_CHIP_UP_TO` = 64 in `core/src/device.rs`): on a chip at least 4× the circuit (at most 64 qubits or beyond 128), 8 SABRE trials from the qubits nearest a random one; the best routing is one more candidate, with its own group of chip networks and windows, ranked apart (as Qiskit's `SabreLayout` adds a `DenseLayout` trial, Qiskit 1.2 PR 12453) | `large.py` 0.4.34 → 0.4.35 summed 2q: CX 4341 → 4285 (Qiskit 5246), CZ 4226 → 4166 (5306); geo vs Qiskit 0.870× → 0.853× (CX), 0.832× → 0.823× (CZ). QAOA-16 CX 227 → 207 (Qiskit 211), CZ 217 → 190; adder-16 CX 176 → 142 (166); Hamiltonian-16 CZ 1064 → 1031. No row more 2q, none above Qiskit; QAOA-8 CX 98 / 207 → 96 / 234. Time summed CX 3.81 → 5.86 s, CZ 9.75 → 15.54 s. `small.py` chip: 9 of 30 rows of 3–4 qubits fewer 2q, none more. `calibrated.py` default Fez 0.377 → 0.378, Torino 0.247 → 0.249, Marrakesh / Kingston same (5 rows up, 2 down: Kingston Clifford+T-16 −0.664 → −0.691); moved Marrakesh 0.446 → 0.426; Sherbrooke untouched. `check.py` identical; 169 Rust tests (4 new), 384 Python |
 | 2026-12-31 | 0.4.34 (on PyPI with tag and GitHub release from Release run 52938308108, first attempt, about 8 minutes after the push; qevedo.com live within 4 minutes of 32ca6fe) | Pauli networks on chips of more than 128 qubits, in regions (`Region`, `on_regions`, `REGIONS_ABOVE`, `REGION_MARGIN` in `core/src/device.rs`): the networks of the whole circuit (`networks_on_chip`) synthesized on the region around each initial layout (the layout's qubits joined by shortest paths, then the nearest others breadth first, 4 more qubits than the circuit's), each window's network (`window_network`) on the region around where its qubits are, the windows still routed on the whole chip; results put back on the chip's qubits. Before, `placement` and `synthesize_on` returned nothing past `MAX_QUBITS` (u128 bitsets), so the whole Heron had only routed candidates. New `benchmarks/compilation/large.py` | `large.py` (32 circuits on `heavy_hex(8, 16)`, no calibration), 0.4.33 → 0.4.34, summed 2q: CX 4982 → 4341 (Qiskit level 3 5246), CZ 4742 → 4226 (5306); geo vs Qiskit 0.962× → 0.870× (CX), 0.914× → 0.832× (CZ). Hamiltonian-8 CZ 317 → 179, -16 1336 → 1064; Clifford+T-8 CZ 233 → 166; adder-8 52 → 45. No row more 2q; 4 rows more gates in all for fewer 2q. Time summed CX 1.84 → 5.71 s, CZ 7.84 → 13.36 s (Hamiltonian-16 CZ 3.20 → 6.59 s). `calibrated.py`: moved (regions=0) Fez 0.318 → 0.356, Torino 0.188 → 0.226, Marrakesh 0.411 → 0.446, Kingston 0.480 → 0.509; default unchanged but Kingston 0.514 → 0.515 (4 rows better, none worse); Sherbrooke (127 q) unchanged. `check.py` identical (chips ≤ 128 untouched); 165 Rust tests (3 new), 380 Python |
 | 2026-12-29 | 0.4.33 (on PyPI with tag and GitHub release from Release run 52492209405's fourth attempt; qevedo.com live within 2 minutes of 95985ed) | Compiled for the machine's best regions (Qiskit bridge, `compile(circuit, backend)` with calibration; `regions=` limits them, `0` = 0.4.32): `good_regions` (`calibration.py`) grows a connected region from every qubit (outside qubit of least readout + mean physical 1q cost + 3 × cheapest coupler into the region; nothing that cannot run); the cheapest region of n, n + 2 and n + 4 qubits each become a `DeviceSpec`; each result moved by `best_placement`, the highest estimate kept, whole machine on a tie (`_compiled_where_best`, `_regions` in `qiskit.py`). Tannu and Qureshi arXiv:1805.10224; Ji, Brandhofer, Polian arXiv:2207.08205 | `calibrated.py`, 16 measured circuits × 5 snapshots, geometric mean, 0.4.32 → 0.4.33 (Qiskit level 3): Fez 0.318 → 0.377 (0.276), Torino 0.188 → 0.247 (0.157), Marrakesh 0.411 → 0.502 (0.379), Kingston 0.480 → 0.514 (0.430), Sherbrooke 0.060 → 0.115 (0.072). 62 of 80 rows better, none worse; rows below Qiskit 19 → 4 (Kingston QV-8 by 0.001 in log10, Sherbrooke QV-16, GHZ-8, GHZ-16). Two-qubit gates against the moved output: 31 rows fewer (Fez Hamiltonian-8 322 → 184), 24 more (Sherbrooke QV-16 849 → 1161, kept for its estimate), 25 equal. Time summed over 16 circuits: Heron 7.8–9.4 → 39.4–44.8 s (~5×), Sherbrooke 72.4 → 112.7 s; Qiskit 0.6–0.7 s. Core untouched (`check.py` identical); Python 384 tests (24 new) |
 | 2026-12-27 | 0.4.32 | The compiled circuit moved to a machine's best qubits: `qevedo.compiler.qiskit.compile(circuit, backend, noise_aware=True)` (the default, when the target reports gate errors) moves QCC's output, gate for gate, to the qubits wired the same way where the product of 1 − error over its gates and readouts is highest; `qevedo/compiler/calibration.py` (`best_placement`: exact branch and bound, per-qubit and per-coupler costs, directions by cost, 200 000-step limit, kept only if strictly better) | `calibrated.py`, 16 measured circuits × 5 IBM snapshots, geometric mean of the estimated success, in place → moved (Qiskit level 3): Fez 0.138 → 0.318 (0.276), Torino 0.108 → 0.188 (0.157), Marrakesh 0.186 → 0.411 (0.379), Kingston 0.354 → 0.480 (0.430), Sherbrooke 0.054 → 0.060 (0.072). 72 of 80 rows better, none worse; equal to Qiskit's `VF2PostLayout` (strict direction) on every row; search 5–100 ms (median 10 ms), exact optimum on all 80 (checked against an unlimited search). Gate counts unchanged; `check.py` unchanged (the core is untouched) |
@@ -249,6 +255,14 @@ Newest first. Details are in `improvement-log.md` under the same date.
 
 Don't retry these as they were tried. Each line says why. "Retry if" says
 what new fact would justify another attempt.
+
+**Compact layout starts (`routing/sabre.rs`, `device.rs`, 2027-01-02)**
+- **Regions of the chip compiled as devices** (prototype, `large.py` circuits, uniform costs, `good_regions` regions of n, n + 2, n + 4, n + 8 qubits, QCC compiled for each): adder-16 CX 176 → 108–142, QAOA-16 227 → 226–257, but QV-16 825 → 1050–1191 and QAOA-8, QV-8 no better: a region is a fixed layout search space, good only where the whole chip's layout is bad. Compact starts inside the usual search got most of it (142) without a compilation per region. Retry if a predictor says which circuits want a region.
+- **Compact starts inside the usual 32 trials** (every trial, or every other one; the chip ≥ 2× the circuit for the gated variants): `large.py` CX 4341 → 4364 / 4386, CZ 4226 → 4254 / 4253, with QAOA-16 and adder-16 much better but CX adder-8 46 → 57, Clifford+T-8 159 → 174, Clifford+T-16 719 → 736, Hamiltonian-16 1083 → 1114 / 1135, QV-16 825 → 846: the routing with the fewest SWAPs is not the best optimized, and the networks seeded from the new winners lost. Retry: n/a (the shipped variant keeps them apart).
+- **8 compact trials returned as a third routing of `layout_and_route_and_first`** (mixed into the networks' seeds and the windows' layouts): CX 4278, CZ 4180, but CZ QAOA-8 86 → 94 (the networks ranked the new layouts with the old). 32 compact trials the same way: CX 4295, CZ 4202, Clifford+T-16 CX 719 → 726.
+- **The compact routing alone as an extra candidate** (no networks or windows from its layout): never worse, CX 4310, CZ 4206; with its own network group (ranked apart) CX 4309, CZ 4173 (Hamiltonian-16 CZ 1064 → 1031); with its windows too (shipped) CX 4285, CZ 4166. 16 compact trials instead of 8: CX 4274, CZ 4181 (Hamiltonian-16 CZ back to 1064, Clifford+T-16 CZ 671): no better in sum, twice the trials.
+- **Compact candidates on the 127-qubit Eagle** (`calibrated.py` FakeSherbrooke, moved output): with their networks on the whole chip 51.7 → 186.9 s for the 16 circuits (Hamiltonian-16 16.9 → 71.0 s); with those networks in regions (`on_regions` with a threshold of 64) 155.2 s (Clifford+T-16 6.4 → 68.5 s: the windows' networks still on the whole chip). Gains: 4 rows fewer ECRs (QV-16 849 → 819, adder-16 141 → 121), 2 of them a lower estimate once moved (adder-8 −0.204 → −0.299), the default mean 0.115 either way. Left out: chips of 65–128 qubits get no compact starts. Retry if the windows' networks run in regions there, or the whole-chip networks get much cheaper.
+- **Ruled out while debugging the Sherbrooke time**: `sher.py` (scratch, Sherbrooke's couplings with CX) with switches: without the compact networks Hamiltonian-16 29.5 s, without the compact windows 87.3 s, without both 21.5 s (0.4.34 23.6 s): the networks were the cost, not the extra routing.
 
 **Regions for the chip networks (`core/src/device.rs`, 2026-12-31)**
 - **Regions on chips of 65–128 qubits too** (`REGIONS_ABOVE` = 64; scratch script, the 16 benchmark circuits with each machine's own gates, no calibration): Miami (120 q, CZ) 92.8 → 8.8 s and 3245 → 3274 CZs (Hamiltonian-16 746 → 779; Clifford+T-8 144 → 140), Sherbrooke (127 q, ECR) 70.0 → 10.9 s and 4298 → 4254 ECRs but QAOA-8 83 → 95, QFT-16 349 → 363, Clifford+T-8 179 → 185 (Hamiltonian-16 1123 → 1055, 20.1 → 5.0 s). Rows lost: kept at 128. Retry if the regions are added beside the whole chip's networks with a predictor of when the whole chip wins, or with a margin that grows with the chip.
@@ -459,6 +473,11 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 
 ## Considered, not tried
 
+**Layout on large chips (2027-01-02)**
+- **External research, 2027-01-02** (one search): Qiskit's `SabreLayout` runs one extra trial from `DenseLayout` (Qiskit 1.2, PR 12453), the inspiration for the shipped compact starts; "Not All Qubits are Utilized Equally" (arXiv:2509.19241) reports dense and trivial layouts behaving alike for small circuits on large devices; not read further.
+- **VF2-like layout confined to a region, or Qiskit's `DenseLayout` itself** (the densest connected subgraph as one start): compact balls around random qubits are cheaper and give 8 distinct starts; on heavy-hex every ball of the same size is about as dense. Retry if compact starts stop helping on a non-uniform chip (Nighthawk's square lattice, broken couplers).
+- **Noise-aware compact starts** (balls grown by qubit and coupler error, as `good_regions` does in the bridge): the core has no calibration; the bridge's regions already cover it. See Next.
+
 - **External research, 2026-12-31** (one search). Architecture-aware Pauli exponential synthesis with placement (Vuorenkoski and Meijer-van de Griend, arXiv:2605.03545) is what the chip networks already use; "A generic multi-Pauli compilation framework for limited connectivity" (arXiv:2412.06909) not read in full. No paper on confining such synthesis to a region of a large chip was found; the regions are ours. This run took Next 0, a measured weakness on every IBM Heron.
 - **Wider bitsets (u256) for the Pauli strings** (2026-12-31): would let the networks run on the whole 156-qubit chip, but at 116 qubits the whole-chip networks already take seconds per circuit (8-qubit Hamiltonian 3.85 s against 0.8 s on regions on the 156-qubit chip, with 174 against 179 CZs) and every bitset loop would get slower on small chips; not tried.
 - **External research, 2026-12-29** (two searches). Variation-aware qubit allocation (Tannu and Qureshi, ASPLOS 2019, arXiv:1805.10224: compile onto the strongest subgraph) and noise-aware matching (Ji, Brandhofer and Polian, arXiv:2207.08205: up to N subgraphs, the best kept) are what shipped. Noise-adaptive mappings by an SMT/greedy solver (Murali et al., ASPLOS 2019, arXiv:1901.11054) need the circuit small; TRAM (arXiv:2511.16051, T2-aware partitions and SWAP scheduling, 3.6% over SABRE in simulation only): idle errors, not in our score yet (Next 20 c). mapomatic (arXiv:2209.15512) is the move of 0.4.32.
@@ -532,6 +551,10 @@ Benchmark rows of `device.py` and `plugin.py` (16 each, CX and CZ), 0.4.26 total
 - **External research, 2026-12-19** (one search): Canopus (arXiv:2511.04608), PHOENIX (arXiv:2504.03529), generic multi-Pauli compilation (arXiv:2412.06909) came up again; per-phase fidelity attribution (arXiv:2605.07876) analyses routing vs synthesis losses on heavy-hex, no technique to adopt. Not tried.
 
 ## Method lessons
+
+- **A size gate in units of the circuit reaches machines you did not measure** (2027-01-02): the 4× gate was tuned on `large.py` (156 qubits) and `small.py`, but `calibrated.py`'s Sherbrooke (127 qubits, networks on the whole chip) got 3× slower; run `calibrated.py` for any change that depends on the chip's size, and time each machine class.
+- **A results file overwritten by a rerun** (2027-01-02): a second `calibrated.py` run replaced the CSV of the first, whose per-row numbers were then only in its log; write experimental runs to `--out` in scratch and only the final run to `results/`.
+- **Keep new candidates apart, again** (2027-01-02): compact starts mixed into the usual trials lost 5–8 rows of 32; the same starts as a separate group lost none (the 2026-11-27 lesson, for layouts).
 
 - **A rebuild that silently did not happen** (2026-12-31): a `maturin develop` chained after a `cp` that restored a file printed nothing and left the extension older than the source; a benchmark had started on the experimental build. Compare the `.so`'s time with the source's (`ls --time-style=full-iso`) or run one row whose result tells the builds apart before a long run.
 - **Large-chip checks on the used qubits** (2026-12-31): `large.py` and the new Rust tests simulate only the physical qubits an output touches or leaves a state on; a 156-qubit output of a 16-qubit circuit fits a state vector that way.

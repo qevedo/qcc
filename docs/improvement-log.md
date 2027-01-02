@@ -8,6 +8,75 @@ See [experiments.md](experiments.md) for the short index: what worked, what
 didn't (and why), what was considered, and the current next steps. Read it
 before choosing a change, and update it in the same commit.
 
+## 2027-01-02 — Compact layout starts on large chips (0.4.35)
+
+**What.** `core/src/routing/sabre.rs`: `compact_layout_and_route`, SABRE's
+layout search with every trial starting from a compact layout
+(`compact_layout`: the circuit's qubits on the chip qubits nearest a
+random one, ties in random order, given to the logical qubits in a
+random order) instead of a random layout over the whole chip.
+`core/src/device.rs`: `compact_candidates` runs it (`COMPACT_TRIALS` = 8)
+for each logical candidate whose every usual routing needed SWAPs, on a
+chip at least `COMPACT_ABOVE` = 4 times the circuit's size, of at most
+`COMPACT_WHOLE_CHIP_UP_TO` = 64 qubits or beyond `REGIONS_ABOVE` (128).
+Its best routing is one more candidate, and its layout seeds one more
+group of the chip's Pauli networks (`networks_on_chip` through
+`on_regions`) and, for the direct candidate, of windows
+(`windowed_on_chip`); all of them come after the usual candidates and are
+ranked apart, so the usual ones are optimized exactly as before.
+`layout_and_route` and `layout_and_route_and_first` are unchanged.
+
+**Why.** Next 0(d): on IBM's 156-qubit layout (`large.py`), QAOA-16 (227
+against Qiskit's 211) and the 16-qubit adder (176 against 166) were
+still above Qiskit with CX, although the same circuits on the 19-qubit
+chip needed 178 and 133. A prototype that compiled the circuits for
+regions of the chip as devices showed the layout was the cause (adder-16
+176 → 108 on one region of 18 qubits, but QV-16 825 → 1050–1191): the
+random starts of SABRE's layout search spread 16 qubits over 156, and
+its forward–backward passes do not always bring them together. Qiskit's
+`SabreLayout` adds a trial from `DenseLayout` for the same reason
+(Qiskit 1.2, PR 12453, "especially for larger targets where the
+distance between qubits can be quite far"). Compact starts were the
+cheapest fix that keeps the usual search.
+
+**Measured** (4-vCPU Xeon VM, each run alone, one compilation per row).
+`large.py`, 0.4.34 from PyPI against this build: summed two-qubit gates
+CX 4341 → 4285 (Qiskit 5246), CZ 4226 → 4166 (5306); geometric mean
+against Qiskit 0.870× → 0.853× (CX), 0.832× → 0.823× (CZ). QAOA-16 CX 227
+→ 207, CZ 217 → 190; adder-16 CX 176 → 142; Hamiltonian-16 CZ 1064 →
+1031; QAOA-8 CX 98 / 207 → 96 / 234 (more gates in all). No row more
+two-qubit gates; no row above Qiskit in two-qubit gates. Time summed CX
+3.81 → 5.86 s, CZ 9.75 → 15.54 s (medians 79 → 118 ms, 226 → 343 ms),
+the most on Hamiltonian-16 CZ (5.03 → 8.17 s). `small.py --target chip`
+(the 3- and 4-qubit circuits are within the 4× gate on the 19-qubit
+chip): CX 1067 → 1064, CZ 1102 → 1097 summed, 9 of 30 affected rows
+fewer, none more, time 4.48 → 3.69 s CX and 7.81 → 5.87 s CZ (single
+runs two at a time, noisy). `calibrated.py` (Heron only; Sherbrooke
+unchanged): default means Fez 0.377 → 0.378, Torino 0.247 → 0.249,
+Marrakesh 0.502, Kingston 0.515 (5 rows better, 2 worse: Marrakesh QFT-8
+−0.0712 → −0.0715, Kingston Clifford+T-16 −0.664 → −0.691); moved
+(`regions=0`) Fez 0.356 → 0.358, Torino 0.226 → 0.232, Marrakesh 0.446 →
+0.426, Kingston 0.509 → 0.508 (18 of 64 rows fewer CZs, none more; 14
+higher estimates, 5 lower). `check.py` identical (its circuits have 8 or
+more qubits on the 19-qubit chip); 169 Rust tests (4 new), 384 Python.
+
+**Learned.** The compact starts must not join the usual trials: mixed in
+(every trial, or every other one), they changed which routing won and
+lost rows (CX adder-8 46 → 57, Clifford+T-16 719 → 736, Hamiltonian-16
+1083 → 1114). Routed alone as an extra candidate they never lost but
+won less (CX 4310, CZ 4206); the networks and windows from their layouts
+won the rest. On the 127-qubit Eagle, where networks and windows run on
+the whole chip, they tripled the time for a few rows, so those chips are
+left out.
+
+**Next.** A layout search confined to a region for the 65–128-qubit
+machines, at a cost they can afford (networks from compact layouts in
+regions took Sherbrooke 51.7 → 155.2 s, still too slow: Clifford+T-16
+6.4 → 68.5 s, whose windows' networks run on the whole chip); compact starts on chips 2–3× the circuit's size (the
+19-qubit chip with 8-qubit circuits), untried; the rows where a fewer-CZ
+layout moves to worse qubits (Kingston Clifford+T-16): the core's layout
+knows nothing of errors.
+
 ## 2026-12-31 — Pauli networks on machines beyond 128 qubits (0.4.34)
 
 **What.** `core/src/device.rs`: on a chip of more than 128 qubits

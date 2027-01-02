@@ -182,6 +182,47 @@ pub fn layout_and_route_and_first(
     options: &SabreOptions,
     first: usize,
 ) -> Result<Vec<Routed>, String> {
+    search(circuit, logical, graph, options, first, Starts::Anywhere)
+}
+
+/// [`layout_and_route`], with every trial starting from a compact layout
+/// ([`compact_layout`]) instead of one spread over the whole chip: the
+/// qubits nearest a random physical qubit, in a random order.
+///
+/// On a chip many times the circuit's size, a random start puts its qubits
+/// far apart, and SABRE's forward–backward passes do not always bring them
+/// together: on IBM's 156-qubit Heron layout the 16-qubit adder of the
+/// benchmark kept 176 CXs from random starts, against 150 from compact ones.
+/// Qiskit's `SabreLayout` adds one trial from `DenseLayout` for the same
+/// reason (Qiskit 1.2, PR 12453). Device compilation routes from both and
+/// optimizes both (see `compile_with` in `device.rs`).
+pub fn compact_layout_and_route(
+    circuit: &[Instruction],
+    logical: usize,
+    graph: &CouplingGraph,
+    options: &SabreOptions,
+) -> Result<Routed, String> {
+    let mut best = search(circuit, logical, graph, options, 0, Starts::Compact)?;
+    Ok(best.swap_remove(0))
+}
+
+/// Where the trials of [`search`] start.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Starts {
+    /// A random layout over the whole chip.
+    Anywhere,
+    /// A random compact layout ([`compact_layout`]).
+    Compact,
+}
+
+fn search(
+    circuit: &[Instruction],
+    logical: usize,
+    graph: &CouplingGraph,
+    options: &SabreOptions,
+    first: usize,
+    starts: Starts,
+) -> Result<Vec<Routed>, String> {
     check(circuit, logical, graph)?;
     // Only two-qubit gates matter for the layout.
     let two_qubit: Vec<Instruction> = circuit
@@ -217,7 +258,10 @@ pub fn layout_and_route_and_first(
         for i in (1..physical.len()).rev() {
             physical.swap(i, rng.below(i + 1));
         }
-        let mut layout = physical[..logical].to_vec();
+        let mut layout = match starts {
+            Starts::Anywhere => physical[..logical].to_vec(),
+            Starts::Compact => compact_layout(&physical, logical, graph, &mut rng),
+        };
         // One trial runs on one thread: its routings share what they learn
         // about blocks.
         let savings = Savings::default();
@@ -272,6 +316,29 @@ pub fn layout_and_route_and_first(
     }
     out.insert(0, best.into_routed(circuit));
     Ok(out)
+}
+
+/// A layout on the `logical` physical qubits nearest `shuffled[0]` (the
+/// nearest first, ties in their order in `shuffled`, a random order of the
+/// chip's qubits), given to the logical qubits in a random order.
+fn compact_layout(
+    shuffled: &[usize],
+    logical: usize,
+    graph: &CouplingGraph,
+    rng: &mut Rng,
+) -> Vec<usize> {
+    let centre = shuffled[0];
+    let mut place = vec![0; shuffled.len()];
+    for (i, &p) in shuffled.iter().enumerate() {
+        place[p] = i;
+    }
+    let mut near: Vec<usize> = (0..graph.qubits()).collect();
+    near.sort_by_key(|&p| (graph.distance(centre, p), place[p]));
+    let mut chosen = near[..logical].to_vec();
+    for i in (1..chosen.len()).rev() {
+        chosen.swap(i, rng.below(i + 1));
+    }
+    chosen
 }
 
 fn needs_coupling(inst: &Instruction) -> bool {
@@ -1266,6 +1333,78 @@ mod tests {
         used.sort();
         used.dedup();
         assert_eq!(used.len(), 7);
+    }
+
+    #[test]
+    fn compact_starts_take_the_qubits_nearest_a_centre() {
+        let graph = CouplingGraph::grid(6, 6);
+        let mut rng = Rng::new(7);
+        let mut orders = std::collections::HashSet::new();
+        for _ in 0..20 {
+            let mut shuffled: Vec<usize> = (0..36).collect();
+            for i in (1..36).rev() {
+                shuffled.swap(i, rng.below(i + 1));
+            }
+            let layout = compact_layout(&shuffled, 7, &graph, &mut rng);
+            let mut distinct = layout.clone();
+            distinct.sort();
+            distinct.dedup();
+            assert_eq!(distinct.len(), 7);
+            // No qubit left out is nearer the centre than one taken.
+            let centre = shuffled[0];
+            assert!(layout.contains(&centre));
+            let farthest = layout.iter().map(|&p| graph.distance(centre, p)).max();
+            let nearest_left = (0..36)
+                .filter(|p| !layout.contains(p))
+                .map(|p| graph.distance(centre, p))
+                .min();
+            assert!(farthest <= nearest_left);
+            orders.insert(layout);
+        }
+        assert!(orders.len() > 10);
+    }
+
+    #[test]
+    fn compact_starts_route_equivalent_circuits() {
+        let mut rng = TestRng::new(8);
+        for graph in [CouplingGraph::line(5), CouplingGraph::grid(2, 3)] {
+            let n = graph.qubits();
+            for trial in 0..10 {
+                let circuit = random_circuit(&mut rng, n, 30);
+                let options = SabreOptions {
+                    seed: trial,
+                    ..SabreOptions::default()
+                };
+                let routed = compact_layout_and_route(&circuit, n, &graph, &options).unwrap();
+                for inst in routed.instructions.iter().filter(|i| i.qubits.len() == 2) {
+                    assert!(graph.coupled(inst.qubits[0], inst.qubits[1]), "{inst:?}");
+                }
+                check_equivalent(&circuit, &routed, n);
+            }
+        }
+    }
+
+    #[test]
+    fn compact_starts_need_fewer_swaps_on_a_large_chip() {
+        // Random starts spread a small circuit over the whole chip, and
+        // SABRE's passes do not always bring it together again.
+        let mut rng = TestRng::new(9);
+        let graph = CouplingGraph::grid(12, 12);
+        let (mut spread, mut compact) = (0, 0);
+        for trial in 0..10 {
+            let circuit = random_circuit(&mut rng, 8, 60);
+            let options = SabreOptions {
+                seed: trial,
+                ..SabreOptions::default()
+            };
+            spread += layout_and_route(&circuit, 8, &graph, &options)
+                .unwrap()
+                .swap_cost;
+            compact += compact_layout_and_route(&circuit, 8, &graph, &options)
+                .unwrap()
+                .swap_cost;
+        }
+        assert!(compact < spread, "{compact} {spread}");
     }
 
     #[test]
